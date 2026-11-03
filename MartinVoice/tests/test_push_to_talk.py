@@ -6,7 +6,7 @@ import queue
 
 from pynput.keyboard import Key, KeyCode
 
-from martin_voice.push_to_talk import PttController, PttState, key_to_name
+from martin_voice.push_to_talk import PTT_KEYS, PttController, PttState, key_to_name
 from tests.conftest import FakeClock, FakeRecorder
 
 
@@ -131,8 +131,41 @@ def test_two_holds_two_recordings(recorder: FakeRecorder, clock: FakeClock) -> N
 def test_key_to_name_distinguishes_sides() -> None:
     assert key_to_name(Key.ctrl_l) == "ctrl_l"
     assert key_to_name(Key.ctrl_r) == "ctrl_r"
+    assert key_to_name(Key.shift_l) == "shift_l"
+    assert key_to_name(Key.shift_r) == "shift_r"
     assert key_to_name(KeyCode.from_char("a")) is None
     assert key_to_name(KeyCode.from_vk(0x100)) is None
+
+
+def test_key_to_name_shift_l_alias_maps_to_config_name() -> None:
+    """Key.shift_l — alias Key.shift в pynput Windows; маппинг должен вернуть shift_l."""
+    assert key_to_name(Key.shift) == "shift_l"  # alias
+    assert key_to_name(Key.shift_l) == "shift_l"
+
+
+def test_key_to_name_alt_gr_maps_to_alt_r() -> None:
+    """Windows backend отдаёт Key.alt_gr для VK_RMENU; маппинг должен вернуть alt_r."""
+    assert key_to_name(Key.alt_gr) == "alt_r"
+    assert key_to_name(Key.alt_r) == "alt_r"
+
+
+def test_all_ptt_keys_round_trip() -> None:
+    """Каждая заявленная PTT-клавиша корректно проходит цепочку key_to_name → on_key_down."""
+    from martin_voice.push_to_talk import make_handlers
+
+    for config_name in PTT_KEYS:
+        events: queue.Queue = queue.Queue()
+        on_press, _ = make_handlers(events)
+        on_press(PTT_KEYS[config_name])
+        kind, name = events.get_nowait()
+        assert kind == "down"
+        assert name == config_name
+
+        recorder = FakeRecorder()
+        clock = FakeClock()
+        ctrl = make_controller(recorder, clock, [], ptt_key=config_name)
+        ctrl.on_key_down(name)
+        assert recorder.start_calls == 1, f"PTT key {config_name!r} не запустил запись"
 
 
 def test_handlers_enqueue_events_only() -> None:

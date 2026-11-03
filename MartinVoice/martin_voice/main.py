@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import logging
 import queue
@@ -87,8 +88,10 @@ def _select_device(cfg: Config, path: Path) -> None:
         )
     print(format_device_table(devices))
     cfg.device = _prompt_for_device(devices)
-    save_config(path, cfg)
-    log.info("Микрофон сохранён: #%d", cfg.device)
+    if save_config(path, cfg):
+        log.info("Микрофон сохранён: #%d", cfg.device)
+    else:
+        log.warning("Не удалось сохранить выбор микрофона в конфиг")
 
 
 def _handle_command(
@@ -114,13 +117,27 @@ def _handle_command(
             print("Формат: use <индекс> (см. команду list)")
             return True
         try:
+            devices = list_input_devices(cfg.sample_rate, cfg.channels)
+        except Exception as exc:
+            log.warning("Не удалось получить список устройств: %s", exc)
+            return True
+        selected = next((d for d in devices if d.index == index), None)
+        if selected is None:
+            log.warning("Устройство с индексом %d не найдено", index)
+            return True
+        if selected.supports_target_format is False:
+            log.warning("Устройство #%d не поддерживает формат записи", index)
+            return True
+        try:
             recorder.set_device(index)
         except RuntimeError as exc:
             log.warning("%s", exc)
             return True
         cfg.device = index
-        save_config(path, cfg)
-        log.info("Микрофон переключён на #%d", index)
+        if save_config(path, cfg):
+            log.info("Микрофон переключён на #%d", index)
+        else:
+            log.warning("Не удалось сохранить выбор микрофона в конфиг")
         return True
     if command:
         print("Команды: list — устройства; use N — выбрать микрофон; quit — выход")
@@ -150,12 +167,8 @@ def run_app(cfg: Config) -> int:
         channels=cfg.channels,
         out_dir=out_dir,
         tail_ms=cfg.tail_ms,
+        max_duration_s=cfg.max_duration_s,
     )
-    try:
-        recorder.prepare()
-    except Exception as exc:
-        log.error("%s", exc)
-        raise SystemExit(1) from exc
     controller = PttController(
         recorder=recorder,
         ptt_key=cfg.ptt_key,
@@ -167,26 +180,32 @@ def run_app(cfg: Config) -> int:
     def emergency_finalize() -> None:
         stop_event.set()
         event_queue.put(("cmd", "quit"))
-        controller.shutdown()
-
-    _install_console_handler(emergency_finalize)
+        with contextlib.suppress(Exception):
+            controller.shutdown()
 
     listener = make_listener(event_queue)
-    listener.start()
-    threading.Thread(target=_stdin_loop, args=(event_queue,), name="stdin", daemon=True).start()
-
-    log.info(
-        "MartinVoice %s запущен: PTT=%s, %d Гц, %d кан., лимит %.0f с, выход: %s",
-        __version__,
-        cfg.ptt_key,
-        cfg.sample_rate,
-        cfg.channels,
-        cfg.max_duration_s,
-        out_dir,
-    )
-    log.info("Удерживайте %s для записи. Команды: list / use N / quit", cfg.ptt_key)
 
     try:
+        try:
+            recorder.prepare()
+        except Exception as exc:
+            log.error("%s", exc)
+            raise SystemExit(1) from exc
+        _install_console_handler(emergency_finalize)
+        listener.start()
+        threading.Thread(target=_stdin_loop, args=(event_queue,), name="stdin", daemon=True).start()
+
+        log.info(
+            "MartinVoice %s запущен: PTT=%s, %d Гц, %d кан., лимит %.0f с, выход: %s",
+            __version__,
+            cfg.ptt_key,
+            cfg.sample_rate,
+            cfg.channels,
+            cfg.max_duration_s,
+            out_dir,
+        )
+        log.info("Удерживайте %s для записи. Команды: list / use N / quit", cfg.ptt_key)
+
         while not stop_event.is_set():
             try:
                 kind, payload = event_queue.get(timeout=0.05)
@@ -203,10 +222,17 @@ def run_app(cfg: Config) -> int:
     except KeyboardInterrupt:
         log.info("Ctrl+C — выход")
     finally:
-        controller.shutdown()
-        recorder.close()
-        listener.stop()
-        log.info("MartinVoice остановлен, аудиоресурсы освобождены")
+        cleanup_ok = True
+        for cleanup in (controller.shutdown, recorder.close, listener.stop):
+            try:
+                cleanup()
+            except Exception as exc:
+                log.warning("Ошибка при очистке %s: %s", cleanup.__name__, exc)
+                cleanup_ok = False
+        if cleanup_ok:
+            log.info("MartinVoice остановлен, аудиоресурсы освобождены")
+        else:
+            log.warning("MartinVoice остановлен, очистка завершилась с ошибками")
     return 0
 
 
@@ -230,7 +256,11 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(config_path(BASE_DIR))
     if args.list_devices:
         setup_logging("INFO")
-        print(format_device_table(list_input_devices(cfg.sample_rate, cfg.channels)))
+        try:
+            print(format_device_table(list_input_devices(cfg.sample_rate, cfg.channels)))
+        except Exception as exc:
+            log.error("Не удалось получить список аудиоустройств: %s", exc)
+            return 1
         return 0
 
     setup_logging(cfg.log_level, log_dir=BASE_DIR / "logs")

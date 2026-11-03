@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
+import tempfile
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -39,7 +42,7 @@ def load_config(path: Path) -> Config:
         return Config()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         log.warning("Не удалось прочитать %s (%s), используются значения по умолчанию", path, exc)
         return Config()
     if not isinstance(raw, dict):
@@ -48,10 +51,43 @@ def load_config(path: Path) -> Config:
     return _from_dict(raw)
 
 
-def save_config(path: Path, cfg: Config) -> None:
-    """Сохраняет конфиг в JSON."""
-    path.write_text(json.dumps(asdict(cfg), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    log.debug("Конфиг сохранён в %s", path)
+def save_config(path: Path, cfg: Config) -> bool:
+    """Сохраняет конфиг в JSON атомарно через уникальный временный файл.
+
+    При ошибке исходный файл не изменяется. Временный файл создаётся
+    с уникальным именем в том же каталоге. Дескриптор mkstemp() гарантированно
+    закрывается, а собственный временный файл удаляется при любом исключении,
+    включая KeyboardInterrupt. Ошибка очистки не подменяет исходную ошибку.
+
+    Returns True при успехе, False при ошибке.
+    """
+    tmp_path: Path | None = None
+    fd = -1
+    fd_open = False
+    success = False
+    try:
+        content = json.dumps(asdict(cfg), indent=2, ensure_ascii=False) + "\n"
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        fd_open = True
+        f = open(fd, "w", encoding="utf-8")  # noqa: SIM115
+        fd_open = False  # f теперь владеет fd
+        with f:
+            f.write(content)
+        tmp_path.replace(path)  # атомарно на Windows (MoveFileEx)
+        success = True
+    except (OSError, UnicodeEncodeError) as exc:
+        log.warning("Не удалось сохранить конфиг %s: %s", path, exc)
+    finally:
+        if fd_open and fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)  # закрыть fd если open() не взял владение
+        if not success and tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)  # удаляем только свой файл
+    if success:
+        log.debug("Конфиг сохранён в %s", path)
+    return success
 
 
 def _from_dict(raw: dict) -> Config:
@@ -86,11 +122,7 @@ def _validated(name: str, value: object) -> object:
             raise ValueError(value)
         return value
     if name == "max_duration_s":
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int | float)
-            or not 0.1 <= value <= 3600
-        ):
+        if isinstance(value, bool) or not isinstance(value, int | float) or not 0.1 <= value <= 60:
             raise ValueError(value)
         return float(value)
     if name == "tail_ms":

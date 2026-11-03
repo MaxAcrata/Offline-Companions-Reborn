@@ -27,6 +27,7 @@ class FakeRecorder:
         self.fail_start = fail_start
         self.start_calls = 0
         self.stop_calls = 0
+        self.stop_reasons: list[str] = []
         self.paths: list[Path | None] = []
 
     def start(self) -> None:
@@ -34,8 +35,9 @@ class FakeRecorder:
         if self.fail_start:
             raise RuntimeError("нет микрофона")
 
-    def stop(self) -> Path | None:
+    def stop(self, reason: str = "released") -> Path | None:
         self.stop_calls += 1
+        self.stop_reasons.append(reason)
         path = Path(f"take_{self.stop_calls}.wav")
         self.paths.append(path)
         return path
@@ -44,9 +46,12 @@ class FakeRecorder:
 class FakeStream:
     """Фейковый поток захвата: тесты сами кормят sink аудиоданными."""
 
-    def __init__(self, sink=None, fail_start: bool = False, **_ignored) -> None:
+    def __init__(
+        self, sink=None, fail_start: bool = False, fail_stop: bool = False, **_ignored
+    ) -> None:
         self.sink = sink
         self.fail_start = fail_start
+        self.fail_stop = fail_stop
         self.start_calls = 0
         self.stop_calls = 0
         self.close_calls = 0
@@ -58,6 +63,8 @@ class FakeStream:
 
     def stop(self) -> None:
         self.stop_calls += 1
+        if self.fail_stop:
+            raise RuntimeError("stream stop error")
 
     def close(self) -> None:
         self.close_calls += 1
@@ -66,12 +73,13 @@ class FakeStream:
 class FakeStreamFactory:
     """Создаёт FakeStream и запоминает их — чтобы тест подал данные в sink."""
 
-    def __init__(self, fail_start: bool = False) -> None:
+    def __init__(self, fail_start: bool = False, fail_stop: bool = False) -> None:
         self.fail_start = fail_start
+        self.fail_stop = fail_stop
         self.created: list[FakeStream] = []
 
     def __call__(self, **kwargs) -> FakeStream:
-        stream = FakeStream(fail_start=self.fail_start, **kwargs)
+        stream = FakeStream(fail_start=self.fail_start, fail_stop=self.fail_stop, **kwargs)
         self.created.append(stream)
         return stream
 

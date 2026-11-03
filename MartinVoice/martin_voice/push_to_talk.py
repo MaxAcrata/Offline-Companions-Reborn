@@ -25,13 +25,27 @@ PTT_KEYS: dict[str, object] = {
     "shift_r": pynput_keyboard.Key.shift_r,
 }
 
+# Обратный маппинг: объект клавиши → имя в конфиге.
+# Не используем key.name, т.к. в pynput Windows shift_l — alias shift (Enum),
+# и .name возвращает каноническое имя ("shift"), а не "shift_l".
+# alt_gr — отдельный Enum с тем же VK, что и alt_r; Windows backend отдаёт alt_gr.
+_KEY_TO_CONFIG: dict[object, str] = {
+    pynput_keyboard.Key.ctrl_l: "ctrl_l",
+    pynput_keyboard.Key.ctrl_r: "ctrl_r",
+    pynput_keyboard.Key.alt_l: "alt_l",
+    pynput_keyboard.Key.alt_r: "alt_r",
+    pynput_keyboard.Key.alt_gr: "alt_r",  # Windows backend: VK_RMENU → alt_gr
+    pynput_keyboard.Key.shift_l: "shift_l",
+    pynput_keyboard.Key.shift_r: "shift_r",
+}
+
 
 class Recorder(Protocol):
     """Интерфейс записи (см. audio_storage.WavRecorder)."""
 
     def start(self) -> None: ...
 
-    def stop(self) -> Path | None: ...
+    def stop(self, reason: str = "released") -> Path | None: ...
 
 
 class PttState(Enum):
@@ -112,7 +126,7 @@ class PttController:
     def _stop_locked(self, reason: str) -> None:
         self._state = PttState.IDLE
         try:
-            path = self._recorder.stop()
+            path = self._recorder.stop(reason=reason)
         except Exception as exc:
             log.error("Ошибка остановки записи: %s", exc)
             self._on_event("error", {"message": str(exc)})
@@ -126,9 +140,7 @@ class PttController:
 
 def key_to_name(key: object) -> str | None:
     """Имя PTT-клавиши (например 'ctrl_l') или None, если клавиша посторонняя."""
-    if key in PTT_KEYS.values():
-        return str(getattr(key, "name", key))
-    return None
+    return _KEY_TO_CONFIG.get(key)
 
 
 def make_handlers(

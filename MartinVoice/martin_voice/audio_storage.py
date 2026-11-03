@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 SAMPWIDTH_BYTES = 2  # PCM 16-bit
 SECONDS_TO_MS = 1000.0
 
+_SENTINEL = object()  # маркер остановки writer-thread (отличается от bytes)
+
 _path_counter = itertools.count(1)
 
 
@@ -29,7 +31,7 @@ class Recorder(Protocol):
 
     def start(self) -> None: ...
 
-    def stop(self) -> Path | None: ...
+    def stop(self, reason: str = "released") -> Path | None: ...
 
 
 def new_recording_path(out_dir: Path) -> Path:
@@ -44,7 +46,11 @@ def new_recording_path(out_dir: Path) -> Path:
 
 
 class WavWriter:
-    """Принимает PCM-куски (не блокируя аудио-callback) и пишет WAV из отдельного потока."""
+    """Принимает PCM-куски (не блокируя аудио-callback) и пишет WAV из отдельного потока.
+
+    Файл закрывается в самом writer-thread (finally), чтобы не закрывать wave
+    при живом потоке. close() только сигнализирует остановку и ждёт завершения.
+    """
 
     def __init__(
         self,
@@ -52,12 +58,19 @@ class WavWriter:
         samplerate: int,
         channels: int,
         queue_max: int = 200,
+        max_frames: int | None = None,
     ) -> None:
         self.path = path
         self._channels = channels
-        self._queue: queue.Queue[bytes | None] = queue.Queue(maxsize=queue_max)
+        self._max_frames = max_frames
+        self._fed_frames = 0
+        self._queue: queue.Queue[bytes | object] = queue.Queue(maxsize=queue_max)
+        self._feed_lock = threading.Lock()
+        self._data_cond = threading.Condition(self._feed_lock)
+        self._stop_event = threading.Event()
         self._dropped = 0
         self._frames = 0
+        self._error: Exception | None = None
         # Файл живёт между feed() и close() — контекстный менеджер здесь не подходит.
         self._wave = wave.open(str(path), "wb")  # noqa: SIM115
         self._wave.setnchannels(channels)
@@ -67,36 +80,98 @@ class WavWriter:
         self._thread.start()
 
     def feed(self, chunk: bytes) -> None:
-        """Неблокирующая передача куска PCM. При переполнении дропается самый старый кусок."""
-        try:
-            self._queue.put_nowait(chunk)
-        except queue.Full:
-            with contextlib.suppress(queue.Empty):
-                self._queue.get_nowait()
-            self._dropped += 1
+        """Неблокирующая передача куска PCM. При переполнении дропается самый старый кусок.
+
+        При достижении max_frames старый блок вытесняется и новый блок принимается
+        если не превышает лимит после возврата кадров. Вся операция атомарна.
+        """
+        with self._feed_lock:
+            frame_bytes = SAMPWIDTH_BYTES * self._channels
+            original_chunk = chunk
+            if self._max_frames is not None:
+                remaining = self._max_frames - self._fed_frames
+                if remaining <= 0:
+                    # Лимит достигнут: вытесняем старый блок для освобождения бюджета
+                    with contextlib.suppress(queue.Empty):
+                        dropped = self._queue.get_nowait()
+                        if dropped is not None:
+                            self._fed_frames -= len(dropped) // frame_bytes
+                    self._dropped += 1
+                    remaining = self._max_frames - self._fed_frames
+                    if remaining <= 0:
+                        return
+                max_bytes = remaining * frame_bytes
+                if len(chunk) > max_bytes:
+                    chunk = chunk[:max_bytes]
             try:
                 self._queue.put_nowait(chunk)
+                self._fed_frames += len(chunk) // frame_bytes
             except queue.Full:
+                with contextlib.suppress(queue.Empty):
+                    dropped = self._queue.get_nowait()
+                    if dropped is not None:
+                        self._fed_frames -= len(dropped) // frame_bytes
                 self._dropped += 1
+                # Переобрезка ПОСЛЕ вытеснения — возврат кадров освободил лимит
+                if self._max_frames is not None:
+                    remaining = self._max_frames - self._fed_frames
+                    if remaining <= 0:
+                        return
+                    max_bytes = remaining * frame_bytes
+                    chunk = original_chunk[:max_bytes]
+                else:
+                    chunk = original_chunk
+                try:
+                    self._queue.put_nowait(chunk)
+                    self._fed_frames += len(chunk) // frame_bytes
+                except queue.Full:
+                    self._dropped += 1
+            self._data_cond.notify()
 
     def _run(self) -> None:
-        while True:
-            chunk = self._queue.get()
-            if chunk is None:
-                break
-            self._wave.writeframes(chunk)
-            self._frames += len(chunk) // (SAMPWIDTH_BYTES * self._channels)
+        try:
+            while True:
+                with self._feed_lock:
+                    try:
+                        chunk = self._queue.get_nowait()
+                    except queue.Empty:
+                        chunk = None
+                if chunk is None:
+                    if self._stop_event.is_set():
+                        break
+                    with self._data_cond:
+                        self._data_cond.wait(timeout=0.1)
+                    continue
+                if chunk is _SENTINEL:
+                    break
+                self._wave.writeframes(chunk)  # вне лока — не блокирует feed()
+                self._frames += len(chunk) // (SAMPWIDTH_BYTES * self._channels)
+        except Exception as exc:
+            self._error = exc
+            log.error("Ошибка записи WAV %s: %s", self.path, exc)
+        finally:
+            try:
+                self._wave.close()
+            except Exception as exc:
+                if self._error is None:
+                    self._error = exc
+                log.error("Ошибка закрытия WAV %s: %s", self.path, exc)
 
     def close(self) -> int:
-        """Финализирует WAV; возвращает число записанных кадров."""
-        try:
-            self._queue.put(None, timeout=2.0)
-        except queue.Full:
-            log.warning("Очередь аудио переполнена, финализируем файл без сигнала остановки")
-        self._thread.join(timeout=2.0)
+        """Сигнализирует остановку writer-thread и ждёт завершения.
+
+        Raises RuntimeError: если writer-thread не завершился за отведённое время.
+        """
+        self._stop_event.set()
+        with self._feed_lock:
+            with contextlib.suppress(queue.Full):
+                self._queue.put_nowait(_SENTINEL)  # быстрый выход
+            self._data_cond.notify()
+        self._thread.join(timeout=5.0)
         if self._thread.is_alive():
-            log.warning("Writer-thread не завершился за 2 с")
-        self._wave.close()
+            raise RuntimeError("Writer-thread не завершился за 5 с; файл может быть неполным")
+        if self._error is not None:
+            raise RuntimeError(f"Ошибка записи WAV: {self._error}") from self._error
         if self._dropped:
             log.warning("Потеряно аудио-блоков (переполнение очереди): %d", self._dropped)
         return self._frames
@@ -117,6 +192,7 @@ class WavRecorder:
         out_dir: Path,
         tail_ms: int = 120,
         queue_max: int = 200,
+        max_duration_s: float | None = None,
         stream_factory: Callable[..., AudioStream] | None = None,
     ) -> None:
         self._device = device
@@ -125,6 +201,7 @@ class WavRecorder:
         self._out_dir = out_dir
         self._tail_ms = tail_ms
         self._queue_max = queue_max
+        self._max_frames = int(max_duration_s * samplerate) if max_duration_s is not None else None
         self._stream_factory = stream_factory or MicStream
         self._writer: WavWriter | None = None
         self._stream: AudioStream | None = None
@@ -138,10 +215,15 @@ class WavRecorder:
         self._ensure_stream()
 
     def set_device(self, device: int | None) -> None:
-        """Смена микрофона между записями (команда `use N`)."""
+        """Смена микрофона между записями (команда `use N`).
+
+        Raises RuntimeError: если текущий поток не удалось закрыть.
+        """
         if self._writer is not None:
             raise RuntimeError("нельзя менять устройство во время записи")
         self._close_stream()
+        if self._stream is not None:
+            raise RuntimeError("не удалось закрыть текущий аудиопоток; смена устройства отменена")
         self._device = device
 
     def _ensure_stream(self) -> AudioStream:
@@ -161,6 +243,9 @@ class WavRecorder:
             self._stream.close()
         except Exception as exc:
             log.warning("Ошибка закрытия потока микрофона: %s", exc)
+            # self._stream сохраняется для повторной попытки;
+            # close() аудиопотока sounddevice идемпотентен.
+            return
         self._stream = None
 
     def _on_chunk(self, chunk: bytes) -> None:
@@ -173,37 +258,59 @@ class WavRecorder:
             raise RuntimeError("запись уже идёт")
         self._out_dir.mkdir(parents=True, exist_ok=True)
         path = new_recording_path(self._out_dir)
-        writer = WavWriter(path, self._samplerate, self._channels, self._queue_max)
+        writer = WavWriter(
+            path, self._samplerate, self._channels, self._queue_max, self._max_frames
+        )
         self._writer = writer
         try:
             self._ensure_stream().start()
         except Exception:
             self._writer = None
-            writer.close()
-            path.unlink(missing_ok=True)
-            self._close_stream()  # сломанный поток пересоздадим на следующем удержании
+            try:
+                writer.close()
+            except Exception as close_exc:
+                log.warning("Ошибка при очистке writer после неудачного старта: %s", close_exc)
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)  # временный WAV — безопасно пропустить
+            self._close_stream()  # логирует ошибку, сохраняет ссылку при неудаче
             raise
         log.info("Запись начата: %s", path)
 
-    def stop(self) -> Path | None:
-        if self._writer is None:
+    def stop(self, reason: str = "released") -> Path | None:
+        writer = self._writer
+        if writer is None:
             return None
-        if self._tail_ms > 0:
+        # Не обнуляем _writer до конца хвоста, чтобы аудиоданные попадали в WAV.
+        if self._tail_ms > 0 and reason != "max_duration":
             time.sleep(self._tail_ms / SECONDS_TO_MS)
-        try:
-            if self._stream is not None:
+        stream_error: Exception | None = None
+        if self._stream is not None:
+            try:
                 self._stream.stop()
-        except Exception as exc:
-            log.warning("Ошибка остановки потока микрофона: %s", exc)
-        frames = self._writer.close()
-        path = self._writer.path
-        self._writer = None
+            except Exception as exc:
+                log.warning("Ошибка остановки потока микрофона: %s", exc)
+                stream_error = exc
+                try:
+                    self._stream.close()
+                    self._stream = None
+                except Exception as close_exc:
+                    log.error("Не удалось закрыть поток микрофона: %s", close_exc)
+                    stream_error = close_exc
+                    # self._stream сохраняется для повторной попытки через close()
+        self._writer = None  # отключить подачу данных из callback после остановки потока
+        frames = writer.close()
+        path = writer.path
         duration = frames / self._samplerate
         log.info("Запись завершена: %s (%.2f с, %d кадров)", path, duration, frames)
+        if stream_error is not None:
+            raise RuntimeError(f"Ошибка освобождения микрофона: {stream_error}") from stream_error
         return path
 
     def close(self) -> None:
         """Аварийное/штатное завершение: дозаписать активную запись и освободить устройство."""
         if self._writer is not None:
-            self.stop()
+            try:
+                self.stop()
+            except Exception as exc:
+                log.error("Ошибка при аварийной остановке записи: %s", exc)
         self._close_stream()

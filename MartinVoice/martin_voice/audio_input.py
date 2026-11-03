@@ -142,9 +142,11 @@ class MicStream:
 
     def stop(self) -> None:
         if self._stream is not None:
-            self._stream.stop()
+            self._stream.stop(ignore_errors=False)
 
     def close(self) -> None:
-        if self._stream is not None:
-            self._stream.close()
-            self._stream = None
+        if self._stream is None:
+            return
+        stream = self._stream
+        self._stream = None  # обнуляем ДО вызова — предотвращаем повторный close
+        stream.close(ignore_errors=False)  # исключение пробрасывается
