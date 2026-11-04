@@ -18,6 +18,12 @@ from martin_voice.audio_input import format_device_table, list_input_devices
 from martin_voice.audio_storage import WavRecorder
 from martin_voice.config import Config, config_path, load_config, save_config
 from martin_voice.push_to_talk import PTT_KEYS, PttController, make_listener
+from martin_voice.speech.transcriber import (
+    SpeechTranscriber,
+    TranscriberError,
+    TranscriptionResult,
+    TranscriptionWorker,
+)
 
 log = logging.getLogger(__name__)
 
@@ -152,6 +158,33 @@ def _stdin_loop(event_queue: queue.Queue) -> None:
         pass
 
 
+def _on_transcription_result(result: TranscriptionResult | TranscriberError) -> None:
+    """Вывод результата STT в консоль (вызывается из worker-потока)."""
+    if isinstance(result, TranscriberError):
+        log.error("STT: %s", result)
+        return
+    if result.empty:
+        print(f"[STT] {result.path.name}: (речь не распознана)")
+    else:
+        print(f"[STT] {result.path.name} ({result.language or '?'}): {result.text}")
+
+
+def _shutdown_worker(worker: TranscriptionWorker) -> None:
+    """Корректная остановка STT-worker; WAV не удаляются."""
+    report = worker.shutdown(timeout=5.0)
+    if report.thread_stopped:
+        log.info(
+            "STT worker остановлен; осталось заданий: %d",
+            report.remaining_tasks,
+        )
+    else:
+        log.warning(
+            "STT worker НЕ подтвердил остановку; осталось заданий: %d, в работе: %s",
+            report.remaining_tasks,
+            report.in_progress,
+        )
+
+
 def run_app(cfg: Config) -> int:
     config_file = config_path(BASE_DIR)
     _select_device(cfg, config_file)
@@ -169,10 +202,24 @@ def run_app(cfg: Config) -> int:
         tail_ms=cfg.tail_ms,
         max_duration_s=cfg.max_duration_s,
     )
+    transcriber = SpeechTranscriber(download_root=BASE_DIR / "models" / "whisper")
+    worker = TranscriptionWorker(transcriber, on_result=_on_transcription_result)
+
+    def _on_ptt_event(name: str, payload: dict) -> None:
+        """Из control-потока PTT: только enqueue готового WAV, без блокировки записи."""
+        if name != "recording_stopped":
+            return
+        path_str = payload.get("path")
+        if not path_str:
+            return
+        if not worker.enqueue(Path(path_str)):
+            log.info("WAV не поставлен в очередь STT: %s", path_str)
+
     controller = PttController(
         recorder=recorder,
         ptt_key=cfg.ptt_key,
         max_duration_s=cfg.max_duration_s,
+        on_event=_on_ptt_event,
     )
     event_queue: queue.Queue = queue.Queue()
     stop_event = threading.Event()
@@ -185,6 +232,16 @@ def run_app(cfg: Config) -> int:
 
     listener = make_listener(event_queue)
 
+    def _stt_load_thread() -> None:
+        """Загрузка модели вне control-потока: PTT работает и до готовности STT."""
+        try:
+            transcriber.load()
+            log.info("STT активирован (is_ready=True)")
+        except TranscriberError as exc:
+            log.error("STT отключён, PTT продолжает работу: %s", exc)
+        except Exception as exc:  # защита фонового потока
+            log.error("Неожиданная ошибка загрузки STT (%s): %s", "load", exc)
+
     try:
         try:
             recorder.prepare()
@@ -193,6 +250,8 @@ def run_app(cfg: Config) -> int:
             raise SystemExit(1) from exc
         _install_console_handler(emergency_finalize)
         listener.start()
+        worker.start()
+        threading.Thread(target=_stt_load_thread, name="stt-load", daemon=True).start()
         threading.Thread(target=_stdin_loop, args=(event_queue,), name="stdin", daemon=True).start()
 
         log.info(
@@ -205,6 +264,7 @@ def run_app(cfg: Config) -> int:
             out_dir,
         )
         log.info("Удерживайте %s для записи. Команды: list / use N / quit", cfg.ptt_key)
+        log.info("STT: загрузка модели в фоне; распознавание после ready")
 
         while not stop_event.is_set():
             try:
@@ -223,7 +283,11 @@ def run_app(cfg: Config) -> int:
         log.info("Ctrl+C — выход")
     finally:
         cleanup_ok = True
-        for cleanup in (controller.shutdown, recorder.close, listener.stop):
+
+        def cleanup_stt() -> None:
+            _shutdown_worker(worker)
+
+        for cleanup in (cleanup_stt, controller.shutdown, recorder.close, listener.stop):
             try:
                 cleanup()
             except Exception as exc:

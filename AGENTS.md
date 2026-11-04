@@ -12,8 +12,13 @@
 
 - **MartinVoice Этап 1 (Push-to-Talk) завершён.** Ветка `feature/martin-voice-ptt`
   (коммит `6a107ca`). User-facing документация: `MartinVoice/README.md`.
-- Следующие этапы (Whisper/STT, AI Core, TTS, интеграция с Valheim, память) —
-  только после проверки текущего и отдельного разрешения пользователя.
+- **MartinVoice Этап 2 (STT, faster-whisper) завершён.** Локальное распознавание
+  речи (small / CPU / int8), фоновый `TranscriptionWorker`, строгая валидация WAV.
+  Отчёт: `MartinVoice/STAGE2_REPORT.md`, план: `MartinVoice/STAGE2_PLAN.md`.
+  Репозиторий MartinVoice: https://github.com/MaxAcrata/Martin-voice
+- **MartinVoice Этап 3 (STT → LLM → TTS → воспроизведение)** — согласован, в работе.
+  Следующие этапы (интеграция с Valheim, память) — только после проверки текущего
+  и отдельного разрешения пользователя.
 
 ## Правила разработки (из общего плана)
 
@@ -47,16 +52,17 @@ py -3.12 -m venv .venv
 Голый `python` на этой машине — заглушка WindowsApps. Всегда `py -3.12` или
 `.venv\Scripts\python.exe`. Пути с пробелами — в кавычках.
 
-## MartinVoice: архитектура (Этап 1)
+## MartinVoice: архитектура (Этап 1–2)
 
 | Модуль | Ответственность |
 |---|---|
-| `martin_voice/main.py` | wiring, выбор микрофона, control loop, shutdown |
+| `martin_voice/main.py` | wiring, выбор микрофона, control loop, STT/reply wiring, shutdown |
 | `martin_voice/config.py` | `config.json` (JSON — stdlib, читается и пишется) |
 | `martin_voice/applog.py` | logging (консоль + ротируемый файл) |
 | `martin_voice/audio_input.py` | устройства ввода, `MicStream` (захват PCM int16) |
 | `martin_voice/audio_storage.py` | `WavWriter` (writer-thread), `WavRecorder` |
 | `martin_voice/push_to_talk.py` | `PttController` (стейт-машина) + pynput-клей |
+| `martin_voice/speech/transcriber.py` | `SpeechTranscriber` (faster-whisper small/cpu/int8), `TranscriptionWorker` (1 поток, bounded queue), строгая валидация WAV |
 
 Потоки (не нарушать):
 
