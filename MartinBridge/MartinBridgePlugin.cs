@@ -1,5 +1,5 @@
 using System;
-using System.Globalization;
+using System.Collections.Generic;
 using BepInEx;
 using BepInEx.Configuration;
 using Companions;
@@ -11,8 +11,10 @@ namespace MartinBridge
 	/// Stage A-0 experimental bridge to OCRS. Constraints honored:
 	/// - only public APIs + ZDO reads (no reflection, no ZDO writes, no HTTP, no Harmony patches);
 	/// - every game-object access happens inside Update() = Unity main thread;
-	/// - commands are refused unless the resolver is Bound to Martin's permanent HC_CompanionId;
-	/// - a follow call is never treated as success without confirmed NPC movement.
+	/// - main decisions live in BridgeCore (pure, unit-tested); this class is the Unity shell;
+	/// - GetFollowTarget() is only a local read-back of the target we set — follow execution
+	///   is never declared proven (no success status exists).
+	/// Rev5 fixes CODEX_STAGE_A0_ACCEPTANCE_REV4.md (A4-1, A4-2).
 	/// </summary>
 	[BepInPlugin(PluginGuid, PluginName, PluginVersion)]
 	[BepInDependency("Maddhattr.OfflineCompanionsReborn", BepInDependency.DependencyFlags.HardDependency)]
@@ -20,49 +22,102 @@ namespace MartinBridge
 	{
 		public const string PluginGuid = "Martin.Bridge";
 		public const string PluginName = "MartinBridge";
-		public const string PluginVersion = "0.1.0-a0";
+		public const string PluginVersion = "0.1.4-a0";
 
 		private const string OcrsGuid = "Maddhattr.OfflineCompanionsReborn";
+		private const int MaxConsecutiveErrors = 20;
 
 		private ConfigEntry<string> _expectedName;
+		private ConfigEntry<string> _boundIdCfg;
 		private ConfigEntry<float> _probeIntervalS;
+		private ConfigEntry<float> _cacheRefreshS;
 		private ConfigEntry<KeyCode> _followTestKey;
+		private ConfigEntry<KeyCode> _resetBindKey;
 		private ConfigEntry<float> _followWindowS;
-		private ConfigEntry<float> _followDisplacementM;
+		private ConfigEntry<float> _followMovementMinM;
+		private ConfigEntry<float> _followCloseGainM;
 
+		private BridgeCore _core;
+		private RefreshGate _cacheGate;
+		private VerdictPolicy _verdictPolicy;
 		private bool _active;
 		private bool _signatureBroken;
-		private string _boundId = "";
-		private BindState _lastState = BindState.NotLoaded;
-		private string _lastDetail = "";
 		private float _probeTimer;
+		private int _errCount;
 
-		private FollowVerifier _follow;
+		// Per-command pin (the exact objects the call was made for).
+		private GameObject _pinnedTargetGo;
+		private CompanionSetup _pinnedSetup;
+		private Vector3 _npcStartPos;
+		private Vector3 _playerStartPos;
 		private float _followStart;
-		private Vector3 _followStartPos;
+		private FollowStatus _lastLoggedStatus = FollowStatus.FollowTargetSet;
 
 		private void Awake()
 		{
-			_expectedName = Config.Bind("Binding", "ExpectedName", "Martin",
-				"Name (ZDO HC_Name) used only for the INITIAL pick; identity is the permanent HC_CompanionId.");
-			_probeIntervalS = Config.Bind("Probe", "IntervalSeconds", 5f,
-				"How often to log the bound companion state (seconds, min 1).");
-			_followTestKey = Config.Bind("Command", "FollowTestKey", KeyCode.F9,
-				"Key that triggers the one safe command (follow the player). KeyCode.None disables it.");
-			_followWindowS = Config.Bind("Command", "FollowConfirmWindowSeconds", 10f,
-				"Window to observe NPC movement after the follow call before reporting NOT CONFIRMED.");
-			_followDisplacementM = Config.Bind("Command", "FollowDisplacementMeters", 2f,
-				"How far the companion itself must move to count the follow call as confirmed.");
+			try
+			{
+				_expectedName = Config.Bind("Binding", "ExpectedName", "Martin",
+					"Name (ZDO HC_Name) used only for the INITIAL pick; identity is the permanent HC_CompanionId.");
+				_boundIdCfg = Config.Bind("Binding", "BoundCompanionId", "",
+					"Sticky permanent id (HC_CompanionId). Written on bind, cleared on explicit reset.");
+				_probeIntervalS = Config.Bind("Probe", "IntervalSeconds", 5f,
+					"How often to log the bound companion state (seconds, min 1).");
+				_cacheRefreshS = Config.Bind("Probe", "CacheRefreshSeconds", 1f,
+					"Minimum interval between companion cache refreshes; at most one scan per frame.");
+				_followTestKey = Config.Bind("Command", "FollowTestKey", KeyCode.F9,
+					"Key that triggers the one safe command (follow the player). KeyCode.None disables it.");
+				_resetBindKey = Config.Bind("Command", "ResetBindKey", KeyCode.F10,
+					"Explicit binding reset: clears the sticky id and re-enables name matching.");
+				_followWindowS = Config.Bind("Command", "FollowConfirmWindowSeconds", 10f,
+					"Observation window; timeout is checked BEFORE any evidence.");
+				_followMovementMinM = Config.Bind("Command", "FollowMovementMinMeters", 1f,
+					"Minimum NPC's own movement for MovementObserved / ApproachObserved.");
+				_followCloseGainM = Config.Bind("Command", "FollowCloseGainMeters", 2f,
+					"Closing attributable to the NPC (player's own approach subtracted) needed for approach evidence.");
 
-			_active = true;
-			Logger.LogInfo($"MartinBridge {PluginVersion} loaded. OCRS GUID={OcrsGuid} (hard dependency). "
-				+ "Stage A-0: main-thread only, no HTTP/Harmony/reflection/ZDO-writes. "
-				+ $"Companions assembly: {typeof(CompanionSetup).Assembly.Location}");
+				_core = new BridgeCore(PersistBoundId, s => Logger.LogWarning("follow " + s));
+				_core.Restore(_boundIdCfg.Value);
+				_cacheGate = new RefreshGate(_cacheRefreshS.Value);
+				_verdictPolicy = new VerdictPolicy();
+				_active = true;
+
+				Logger.LogInfo($"MartinBridge {PluginVersion} loaded. OCRS GUID={OcrsGuid} (hard dependency). "
+					+ "Instance pinning, session epochs, honest observation levels (no success status). "
+					+ $"Companions assembly: {typeof(CompanionSetup).Assembly.Location}"
+					+ (_core.BoundId.Length > 0 ? $" | restored binding: {_core.BoundId}" : ""));
+			}
+			catch (Exception e)
+			{
+				_active = false;
+				_signatureBroken = true;
+				Logger.LogError("MartinBridge DISABLED — Awake failed: " + e);
+			}
 		}
 
 		private void OnDestroy()
 		{
+			if (_core != null && _core.Active != null)
+			{
+				_core.AbortActive("plugin destroyed", out _); // logged via onAbort with CommandId
+			}
+
+			StateProbe.ClearCache();
 			_active = false;
+		}
+
+		private void PersistBoundId(string id)
+		{
+			try
+			{
+				_boundIdCfg.Value = id ?? "";
+				Config.Save();
+				Logger.LogInfo("bound id persisted: " + (id.Length > 0 ? id : "<cleared>"));
+			}
+			catch (Exception e)
+			{
+				Logger.LogError("bound id persistence FAILED (memory state kept): " + e.Message);
+			}
 		}
 
 		/// <summary>
@@ -77,6 +132,9 @@ namespace MartinBridge
 
 			try
 			{
+				TickWorldWatch();
+				RefreshCacheIfDue(force: false);
+
 				_probeTimer -= Time.unscaledDeltaTime;
 				if (_probeTimer <= 0f)
 				{
@@ -84,63 +142,123 @@ namespace MartinBridge
 					ProbeAndLog();
 				}
 
+				if (_resetBindKey.Value != KeyCode.None && Input.GetKeyDown(_resetBindKey.Value))
+				{
+					ResetBinding();
+				}
+
 				if (_followTestKey.Value != KeyCode.None && Input.GetKeyDown(_followTestKey.Value))
 				{
 					StartFollowTest();
 				}
 
-				if (_follow != null)
+				if (_core.Active != null)
 				{
 					TickFollowTest();
 				}
+
+				_errCount = 0;
 			}
 			catch (MissingMethodException e)
 			{
-				_signatureBroken = true;
-				_active = false;
-				Logger.LogError("DISABLED — OCRS signature mismatch: " + e.Message);
+				Disable("signature mismatch: " + e.Message);
 			}
 			catch (TypeLoadException e)
 			{
-				_signatureBroken = true;
-				_active = false;
-				Logger.LogError("DISABLED — type load failed (assembly mismatch): " + e.Message);
+				Disable("type load failed (assembly mismatch): " + e.Message);
 			}
 			catch (Exception e)
 			{
-				Logger.LogError("Update error (bridge keeps running): " + e);
+				_errCount++;
+				Logger.LogError($"Update error #{_errCount} (error counter, no delay): " + e);
+				if (_core.Active != null)
+				{
+					_core.AbortActive("update error", out _); // logged via onAbort with CommandId
+				}
+
+				if (_errCount >= MaxConsecutiveErrors)
+				{
+					Disable("too many consecutive Update errors");
+				}
+			}
+		}
+
+		private void Disable(string reason)
+		{
+			if (_core != null && _core.Active != null)
+			{
+				_core.AbortActive("plugin disabled: " + reason, out _); // logged via onAbort
+			}
+
+			_signatureBroken = true;
+			_active = false;
+			Logger.LogError("MartinBridge DISABLED — " + reason);
+		}
+
+		/// <summary>
+		/// The ONLY cache-refresh entry point (R2-4): every scan goes through RefreshGate,
+		/// which also guarantees at most one scan per frame.
+		/// </summary>
+		private void RefreshCacheIfDue(bool force)
+		{
+			if (_cacheGate.ShouldRefresh(Time.unscaledTime, Time.frameCount, force))
+			{
+				StateProbe.RefreshCache();
+			}
+		}
+
+		private void TickWorldWatch()
+		{
+			ZNet zn = ZNet.instance;
+			bool netPresent = zn != null;
+			long uid = 0;
+			if (netPresent)
+			{
+				uid = zn.GetWorldUID();
+			}
+
+			SessionEvent ev = _core.UpdateSession(netPresent && uid != 0, uid);
+			if (ev == SessionEvent.Started)
+			{
+				Logger.LogInfo($"session started: epoch #{_core.SessionEpoch}, world uid {_core.WorldUid}");
+			}
+			else if (ev == SessionEvent.WorldChanged)
+			{
+				Logger.LogInfo($"WORLD CHANGED: epoch #{_core.SessionEpoch}, world uid {_core.WorldUid}. "
+					+ "Permanent binding kept (no name re-bind); verify or reset (F10) explicitly.");
+			}
+			else if (ev == SessionEvent.Lost)
+			{
+				Logger.LogInfo("SESSION LOST (left the world / main menu) — old commands invalidated, "
+					+ $"epoch #{_core.SessionEpoch} awaits re-entry");
 			}
 		}
 
 		private void ProbeAndLog()
 		{
-			System.Collections.Generic.List<Candidate> candidates = StateProbe.CollectCandidates();
-			BindResult result = MartinBinder.Evaluate(candidates, _boundId, _expectedName.Value, LocalOwnerId());
+			RefreshCacheIfDue(force: true); // through the gate — one scan even if the interval already refreshed this frame
+			List<Candidate> candidates = StateProbe.CachedCandidates();
+			BindState prev = _core.LastState;
+			string prevDetail = _core.LastDetail;
+			BindResult result = _core.Probe(candidates, _expectedName.Value, LocalOwnerId());
 
-			if (result.State != _lastState || result.CompanionId != _boundId || result.Detail != _lastDetail)
+			if (result.State != prev || result.Detail != prevDetail)
 			{
 				Logger.LogInfo($"bind-state: {result.State} — {result.Detail}");
 			}
 
-			_lastState = result.State;
-			_lastDetail = result.Detail;
-
-			// Keep the id through Dead (resurrect preserves HC_CompanionId); clear when it is gone.
-			_boundId = result.State == BindState.Bound || result.State == BindState.Dead
-				? result.CompanionId
-				: "";
-
-			if (result.State == BindState.Bound)
+			List<CompanionSetup> inst = StateProbe.FindByIdInCache(_core.BoundId);
+			if (_core.BoundId.Length > 0 && inst.Count == 1)
 			{
-				CompanionSetup setup = StateProbe.FindById(_boundId);
-				if (setup == null)
-				{
-					Logger.LogWarning("state: bound instance disappeared between binder and lookup — commands refused");
-					return;
-				}
-
-				StateSnapshot snap = StateProbe.TryCapture(setup);
-				Logger.LogInfo("state: " + snap.ToLogLine());
+				Logger.LogInfo("state: " + StateProbe.TryCapture(inst[0]).ToLogLine());
+			}
+			else if (_core.BoundId.Length > 0 && inst.Count > 1)
+			{
+				Logger.LogWarning("state: DUPLICATE instances for bound id — commands refused");
+			}
+			else if (_core.BoundId.Length > 0)
+			{
+				Logger.LogInfo("state: bound id not loaded right now — commands refused (id kept)");
 			}
 			else
 			{
@@ -152,25 +270,40 @@ namespace MartinBridge
 			}
 		}
 
+		private void ResetBinding()
+		{
+			string old = _core.BoundId;
+			_core.Reset("F10"); // aborts the active observation with a CommandId log via onAbort
+			Logger.LogInfo($"BINDING RESET (was {(old.Length > 0 ? old : "<none>")}) — name matching enabled; "
+				+ "a fresh F9 may re-bind immediately by name");
+		}
+
 		private void StartFollowTest()
 		{
-			if (_lastState != BindState.Bound || string.IsNullOrEmpty(_boundId))
-			{
-				Logger.LogWarning($"command follow_player REFUSED: resolver state={_lastState} ({_lastDetail})");
-				return;
-			}
+			// Fresh validation right before the call — never trust the probe snapshot (R2-1 gate kept).
+			RefreshCacheIfDue(force: true);
+			List<Candidate> candidates = StateProbe.CachedCandidates();
+			BindResult fresh = _core.Probe(candidates, _expectedName.Value, LocalOwnerId());
 
 			Player player = Player.m_localPlayer;
-			if (player == null)
+			bool playerAlive = player != null && !player.IsDead();
+			if (!CommandGate.AllowCommand(fresh, playerAlive, _core.InSession, out string why))
 			{
-				Logger.LogWarning("command follow_player REFUSED: no local player");
+				Logger.LogWarning("command follow_player REFUSED: " + why);
 				return;
 			}
 
-			CompanionSetup setup = StateProbe.FindById(_boundId);
-			if (setup == null)
+			List<CompanionSetup> inst = StateProbe.FindByIdInCache(_core.BoundId);
+			if (inst.Count != 1)
 			{
-				Logger.LogWarning("command follow_player REFUSED: bound instance not loaded");
+				Logger.LogWarning("command follow_player REFUSED: bound instance count=" + inst.Count);
+				return;
+			}
+
+			CompanionSetup setup = inst[0];
+			if (!StateProbe.ValidateForCommand(setup, LocalOwnerId(), out string problem))
+			{
+				Logger.LogWarning("command follow_player REFUSED: " + problem);
 				return;
 			}
 
@@ -181,60 +314,168 @@ namespace MartinBridge
 				return;
 			}
 
-			try
+			// Pin the exact instance + player + session (R2-2/R2-3).
+			var req = new StartCommandRequest
 			{
-				ai.SetFollowTarget(player.gameObject);
+				Candidates = candidates,
+				ExpectedName = _expectedName.Value,
+				LocalOwner = LocalOwnerId(),
+				PlayerAlive = playerAlive,
+				InSession = _core.InSession,
+				WorldUid = _core.WorldUid,
+				PlayerInstanceId = player.GetInstanceID(),
+				PlayerId = LocalOwnerId(),
+				NpcInstanceId = setup.GetInstanceID(),
+				NpcZdoId = StateProbe.GetZdoId(setup),
+				DistAtCall = Vector3.Distance(player.transform.position, setup.transform.position),
+				WindowS = _followWindowS.Value,
+				MovementMinM = _followMovementMinM.Value,
+				CloseGainM = _followCloseGainM.Value
+			};
 
-				float d0 = Vector3.Distance(player.transform.position, setup.transform.position);
-				_followStartPos = setup.transform.position;
+			CommandOutcome outcome = _core.TryStartCommand(req);
+			if (!outcome.Started)
+			{
+				Logger.LogWarning("command follow_player REFUSED: " + outcome.Refusal);
+				return;
+			}
+
+				_pinnedTargetGo = player.gameObject;
+				_pinnedSetup = setup;
+				_npcStartPos = setup.transform.position;
+				_playerStartPos = player.transform.position;
 				_followStart = Time.unscaledTime;
-				_follow = new FollowVerifier(d0, _followWindowS.Value, _followDisplacementM.Value);
+				_lastLoggedStatus = FollowStatus.FollowTargetSet;
+				_verdictPolicy.Reset();
 
-				// Deviation note (CODEX_FEASIBILITY.md §4): the in-game Direct* path also runs
-				// MHR_Owner.TakeControl / CancelExistingActions — both internal. This prototype
-				// calls only the public method and verifies the outcome by movement.
-				Logger.LogInfo($"command follow_player CALLED (id={_boundId}) — NOT success yet; awaiting NPC movement "
-					+ $"(window {_followWindowS.Value}s, displacement >= {_followDisplacementM.Value}m)");
-			}
-			catch (Exception e)
-			{
-				_follow = null;
-				Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
-			}
+				try
+				{
+					ai.SetFollowTarget(player.gameObject);
+
+					// Deviation note: the in-game Direct* path also runs MHR_Owner.TakeControl /
+					// CancelExistingActions (internal). GetFollowTarget() read-back is only a LOCAL
+					// fact that the target was set — NOT proof of AI follow execution (R3-1).
+					Logger.LogInfo($"command follow_player #{outcome.CommandId} CALLED (id={_core.BoundId}, "
+						+ $"npc#{req.NpcInstanceId}/{req.NpcZdoId}) — fact of call only. "
+						+ "GetFollowTarget() will only confirm the locally set target; follow execution "
+						+ "is never declared proven in Stage A-0.");
+				}
+				catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
+				{
+					throw;
+				}
+				catch (Exception e)
+				{
+					_core.AbortActive("SetFollowTarget threw " + e.GetType().Name, out _); // logged via onAbort
+					Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
+				}
 		}
 
 		private void TickFollowTest()
 		{
+			FollowVerifier v = _core.Active;
 			Player player = Player.m_localPlayer;
-			CompanionSetup setup = _boundId.Length > 0 ? StateProbe.FindById(_boundId) : null;
-			if (player == null || setup == null)
+
+			// The pinned Unity instance is the ONLY acceptable target (R2-2) — lookup by identity.
+			CompanionSetup setup = StateProbe.FindByInstanceId(v.PinnedNpcInstanceId);
+			if (setup == null || setup != _pinnedSetup)
 			{
-				_follow = null;
-				Logger.LogWarning("follow verification ABORTED: player or bound instance lost");
+				_core.AbortActive("pinned NPC instance no longer loaded (unload or replacement)", out _);
 				return;
 			}
 
-			float distNow = Vector3.Distance(player.transform.position, setup.transform.position);
-			float displacement = Vector3.Distance(_followStartPos, setup.transform.position);
-			float elapsed = Time.unscaledTime - _followStart;
+			VerifyGuard guard = BuildGuard(v, setup, player);
 
-			FollowOutcome outcome = _follow.Submit(distNow, displacement, elapsed, out string detail);
-			if (outcome == FollowOutcome.Confirmed)
+			// A4-2: verdict policy uses the verifier's EFFECTIVE window (normalized once at
+			// command start), never the raw config value. A4-1: while the current state is not
+			// ApproachObserved and approach evidence exists (incl. Indeterminate), one freshness
+			// re-check per indeterminacy episode goes through the gate (never per-frame scans).
+			bool verdictTick = _verdictPolicy.ShouldForceScan(
+				_core.Active.Status, _core.Active.Approaching(guard), guard.ElapsedS, v.WindowS);
+			if (verdictTick && !guard.UniquenessFresh)
 			{
-				_follow = null;
-				Logger.LogInfo("command follow_player CONFIRMED by NPC movement: " + detail);
+				RefreshCacheIfDue(force: true);
+				CompanionSetup again = StateProbe.FindByInstanceId(v.PinnedNpcInstanceId);
+				if (again == null || again != _pinnedSetup)
+				{
+					_core.AbortActive("pinned NPC instance lost during freshness re-check", out _);
+					return;
+				}
+
+				guard = BuildGuard(v, again, player);
 			}
-			else if (outcome == FollowOutcome.NotConfirmed)
+
+			FollowStatus st = _core.TickVerify(guard, out string detail);
+			_verdictPolicy.OnStatus(st);
+			if (st == FollowStatus.Aborted)
 			{
-				_follow = null;
-				Logger.LogWarning("command follow_player NOT CONFIRMED: " + detail);
+				return; // terminal abort is logged via BridgeCore.onAbort with CommandId
 			}
+
+			if (FollowVerifier.IsTerminal(st))
+			{
+				Logger.LogWarning($"follow #{v.CommandId}: {detail}");
+			}
+			else if (st != _lastLoggedStatus)
+			{
+				Logger.LogInfo($"follow #{v.CommandId}: {detail}");
+				_lastLoggedStatus = st;
+			}
+		}
+
+		private VerifyGuard BuildGuard(FollowVerifier v, CompanionSetup setup, Player player)
+		{
+			CompanionAI ai = setup.GetComponent<CompanionAI>();
+			Candidate fresh = StateProbe.BuildCandidate(setup, player != null ? player.transform : null);
+			int duplicates = fresh.CompanionId.Length > 0 ? StateProbe.FindByIdInCache(fresh.CompanionId).Count : 0;
+
+			return new VerifyGuard
+			{
+				SessionEpoch = _core.SessionEpoch,
+				WorldUid = _core.WorldUid,
+				InSession = _core.InSession,
+				NpcInstanceId = setup.GetInstanceID(),
+				NpcZdoId = StateProbe.GetZdoId(setup),
+				CompanionId = fresh.CompanionId,
+				OwnerOk = OwnerOk(fresh.Owner, v.PlayerId),
+				InstanceValid = fresh.IsValid,
+				InstanceAlive = fresh.IsAlive,
+				DuplicateCount = duplicates,
+				UniquenessFresh = _cacheGate.LastFrame == Time.frameCount,
+				PlayerInstanceId = player != null ? player.GetInstanceID() : 0,
+				PlayerId = player != null ? LocalOwnerId() : "",
+				PlayerAlive = player != null && !player.IsDead(),
+				FollowTargetHeld = ai != null && ai.GetFollowTarget() == _pinnedTargetGo,
+				DistNow = player != null ? Vector3.Distance(player.transform.position, setup.transform.position) : -1f,
+				NpcDisplacement = Vector3.Distance(_npcStartPos, setup.transform.position),
+				NpcMovementTowardPlayer = NpcMovementTowardPlayer(setup.transform.position),
+				PlayerDisplacement = player != null ? Vector3.Distance(_playerStartPos, player.transform.position) : 0f,
+				ElapsedS = Time.unscaledTime - _followStart
+			};
+		}
+
+		private float NpcMovementTowardPlayer(Vector3 npcPosNow)
+		{
+			Vector3 toPlayerAtCall = _playerStartPos - _npcStartPos;
+			if (toPlayerAtCall.sqrMagnitude < 0.0001f)
+			{
+				return 0f;
+			}
+
+			return Vector3.Dot(npcPosNow - _npcStartPos, toPlayerAtCall.normalized);
+		}
+
+		private static bool OwnerOk(string owner, string localOwnerId)
+		{
+			string o = (owner ?? "").Trim();
+			string l = (localOwnerId ?? "").Trim();
+			return o.Length == 0 || string.Equals(o, l, StringComparison.Ordinal);
 		}
 
 		private static string LocalOwnerId()
 		{
 			Player player = Player.m_localPlayer;
-			return player != null ? player.GetPlayerID().ToString(CultureInfo.InvariantCulture) : "";
+			return player != null ? player.GetPlayerID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
 		}
 	}
 }

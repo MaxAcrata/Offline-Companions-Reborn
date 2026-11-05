@@ -13,6 +13,10 @@
   <ItemGroup>
     <Compile Include="..\MartinBridge\MartinBinder.cs" Link="MartinBinder.cs" />
     <Compile Include="..\MartinBridge\FollowVerifier.cs" Link="FollowVerifier.cs" />
+    <Compile Include="..\MartinBridge\CommandGate.cs" Link="CommandGate.cs" />
+    <Compile Include="..\MartinBridge\RefreshGate.cs" Link="RefreshGate.cs" />
+    <Compile Include="..\MartinBridge\VerdictPolicy.cs" Link="VerdictPolicy.cs" />
+    <Compile Include="..\MartinBridge\BridgeCore.cs" Link="BridgeCore.cs" />
     <Compile Include="..\MartinBridge\ModeNames.cs" Link="ModeNames.cs" />
   </ItemGroup>
 
