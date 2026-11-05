@@ -253,3 +253,171 @@ def test_save_config_keyboard_interrupt_cleans_fd_and_tmp(tmp_path: Path) -> Non
     assert not fd_still_open, "fd не был закрыт при KeyboardInterrupt"
     # Собственный tmp удалён
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+# --- Stage 3: поля reply/llm/tts ---
+
+from martin_voice.config import _validated  # noqa: E402
+
+
+def test_stage3_defaults() -> None:
+    cfg = Config()
+    assert cfg.reply_enabled is True
+    assert cfg.llm_base_url == ""
+    assert cfg.llm_model == "mimo-v2-flash"
+    assert cfg.llm_api_key_env == "MARTIN_VOICE_API_KEY"
+    assert cfg.llm_timeout_s == 15.0
+    assert cfg.tts_enabled is True
+    assert cfg.tts_voice == "ru_RU-irina-medium"
+    assert cfg.tts_voice_en == "en_US-lessac-medium"
+    assert cfg.tts_speed == 1.0
+    assert cfg.output_device is None
+
+
+def test_stage3_load_overrides(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "reply_enabled": False,
+                "llm_base_url": "https://api.example.com/",
+                "llm_model": "some/model",
+                "llm_timeout_s": 30,
+                "tts_speed": 1.5,
+                "output_device": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    assert cfg.reply_enabled is False
+    assert cfg.llm_base_url == "https://api.example.com"  # rstrip /
+    assert cfg.llm_model == "some/model"
+    assert cfg.llm_timeout_s == 30.0
+    assert cfg.tts_speed == 1.5
+    assert cfg.output_device == 2
+
+
+def test_llm_base_url_rejects_v1_path() -> None:
+    """[У3] base_url с /v1/ отклоняется — только корень сервера."""
+    import pytest
+
+    with pytest.raises(ValueError):
+        _validated("llm_base_url", "https://api.example.com/v1/chat/completions")
+    with pytest.raises(ValueError):
+        _validated("llm_base_url", "https://api.example.com/v1/")
+
+
+def test_llm_base_url_rejects_non_http() -> None:
+    import pytest
+
+    with pytest.raises(ValueError):
+        _validated("llm_base_url", "ftp://x")
+    with pytest.raises(ValueError):
+        _validated("llm_base_url", "api.example.com")
+
+
+def test_llm_base_url_accepts_empty() -> None:
+    assert _validated("llm_base_url", "") == ""
+    assert _validated("llm_base_url", "  https://h.example  ") == "https://h.example"
+
+
+def test_tts_speed_boundaries() -> None:
+    import pytest
+
+    assert _validated("tts_speed", 0.5) == 0.5
+    assert _validated("tts_speed", 2.0) == 2.0
+    with pytest.raises(ValueError):
+        _validated("tts_speed", 0.49)
+    with pytest.raises(ValueError):
+        _validated("tts_speed", 2.01)
+    with pytest.raises(ValueError):
+        _validated("tts_speed", True)
+
+
+def test_llm_timeout_boundaries() -> None:
+    import pytest
+
+    assert _validated("llm_timeout_s", 1) == 1.0
+    assert _validated("llm_timeout_s", 120.0) == 120.0
+    with pytest.raises(ValueError):
+        _validated("llm_timeout_s", 0.5)
+    with pytest.raises(ValueError):
+        _validated("llm_timeout_s", 121)
+
+
+def test_bool_flags_reject_non_bool() -> None:
+    import pytest
+
+    for name in ("reply_enabled", "tts_enabled"):
+        with pytest.raises(ValueError):
+            _validated(name, 1)
+        with pytest.raises(ValueError):
+            _validated(name, "true")
+        assert _validated(name, False) is False
+
+
+def test_output_device_validation() -> None:
+    import pytest
+
+    assert _validated("output_device", None) is None
+    assert _validated("output_device", 0) == 0
+    with pytest.raises(ValueError):
+        _validated("output_device", -1)
+    with pytest.raises(ValueError):
+        _validated("output_device", True)
+
+
+def test_llm_api_key_env_and_voices_non_empty() -> None:
+    import pytest
+
+    for name in ("llm_api_key_env", "llm_model", "tts_voice", "tts_voice_en"):
+        with pytest.raises(ValueError):
+            _validated(name, "")
+        with pytest.raises(ValueError):
+            _validated(name, 5)
+
+
+def test_stage3_round_trip(tmp_path: Path) -> None:
+    path = config_path(tmp_path)
+    cfg = Config(
+        reply_enabled=False,
+        llm_base_url="https://m.example",
+        llm_timeout_s=20.0,
+        tts_speed=1.2,
+        output_device=1,
+    )
+    assert save_config(path, cfg)
+    assert load_config(path) == cfg
+
+
+def test_unknown_stage3_like_key_falls_back(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"llm_top_p": 0.9}), encoding="utf-8")
+    assert load_config(path) == Config()
+
+
+def test_tts_backend_and_mimo_fields() -> None:
+    import pytest
+
+    assert _validated("tts_backend", "piper") == "piper"
+    assert _validated("tts_backend", "mimo") == "mimo"
+    with pytest.raises(ValueError):
+        _validated("tts_backend", "edge")
+    assert _validated("mimo_tts_voice", "Chloe") == "Chloe"
+    with pytest.raises(ValueError):
+        _validated("mimo_tts_voice", "")
+    # tts_base_url — те же правила, что llm_base_url [У3]
+    assert _validated("tts_base_url", "") == ""
+    assert _validated("tts_base_url", "https://t.example/") == "https://t.example"
+    with pytest.raises(ValueError):
+        _validated("tts_base_url", "https://t.example/v1/")
+    with pytest.raises(ValueError):
+        _validated("tts_base_url", "ftp://x")
+
+
+def test_stage3_defaults_include_tts_backend() -> None:
+    cfg = Config()
+    assert cfg.tts_backend == "piper"
+    assert cfg.mimo_tts_voice == "mimo_default"
+    assert cfg.tts_base_url == ""

@@ -16,8 +16,11 @@
   речи (small / CPU / int8), фоновый `TranscriptionWorker`, строгая валидация WAV.
   Отчёт: `MartinVoice/STAGE2_REPORT.md`, план: `MartinVoice/STAGE2_PLAN.md`.
   Репозиторий MartinVoice: https://github.com/MaxAcrata/Martin-voice
-- **MartinVoice Этап 3 (STT → LLM → TTS → воспроизведение)** — согласован, в работе.
-  Следующие этапы (интеграция с Valheim, память) — только после проверки текущего
+- **MartinVoice Этап 3 (STT → LLM → TTS → голосовой ответ) завершён.**
+  LLM (OpenAI-совм., opt-in через конфиг+env-ключ), локальный Piper TTS,
+  воспроизведение, отмена устаревшего ответа при новом PTT.
+  Отчёт: `MartinVoice/STAGE3_REPORT.md`. Репозиторий: https://github.com/MaxAcrata/Martin-voice
+- Следующие этапы (интеграция с Valheim, память) — только после проверки текущего
   и отдельного разрешения пользователя.
 
 ## Правила разработки (из общего плана)

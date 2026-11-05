@@ -36,3 +36,23 @@ def test_real_two_second_recording(tmp_path: Path) -> None:
         assert wf.getframerate() == 16000
         assert wf.getnchannels() == 1
         assert wf.getnframes() > 1000  # ~2 с при 16 кГц
+
+
+def test_real_piper_synthesize_russian() -> None:
+    """Реальный голос Piper: синтез «Проверка» + фактические параметры WAV (У1/У2)."""
+    from martin_voice.tts.piper_synth import PiperSynthesizer
+
+    model_dir = Path(__file__).resolve().parent.parent / "models" / "piper"
+    synth = PiperSynthesizer(
+        model_dir=model_dir,
+        voice="ru_RU-irina-medium",
+        voice_en="en_US-lessac-medium",
+        speed=1.0,
+    )
+    synth.load()
+    assert synth.is_ready
+    audio = synth.synthesize("Проверка.", "ru")
+    assert audio.samplerate > 0  # фактический rate голоса, не хардкод
+    assert audio.channels == 1
+    assert audio.sampwidth == 2
+    assert audio.seconds > 0.1

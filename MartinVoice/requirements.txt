@@ -3,3 +3,5 @@ pynput==1.8.2
 faster-whisper==1.2.1
 ctranslate2==4.8.5
 av>=12,<19
+piper-tts==1.8.0
+httpx2==2.16.0

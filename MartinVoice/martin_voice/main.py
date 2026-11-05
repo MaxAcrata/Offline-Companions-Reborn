@@ -1,4 +1,4 @@
-"""Запуск MartinVoice: выбор микрофона, PTT-цикл, корректное завершение."""
+"""Запуск MartinVoice: PTT-цикл, STT, голосовой ответ (STT→LLM→TTS), завершение."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import ctypes
 import logging
+import os
 import queue
 import sys
 import threading
@@ -15,15 +16,19 @@ from pathlib import Path
 from martin_voice import __version__
 from martin_voice.applog import setup_logging
 from martin_voice.audio_input import format_device_table, list_input_devices
+from martin_voice.audio_output import WavPlayer
 from martin_voice.audio_storage import WavRecorder
 from martin_voice.config import Config, config_path, load_config, save_config
+from martin_voice.llm.client import OpenAiChatClient, default_persona_path
 from martin_voice.push_to_talk import PTT_KEYS, PttController, make_listener
+from martin_voice.reply import ReplyError, ReplyResult, ReplyWorker
 from martin_voice.speech.transcriber import (
     SpeechTranscriber,
     TranscriberError,
     TranscriptionResult,
     TranscriptionWorker,
 )
+from martin_voice.tts import TtsBackend, TtsError
 
 log = logging.getLogger(__name__)
 
@@ -158,15 +163,88 @@ def _stdin_loop(event_queue: queue.Queue) -> None:
         pass
 
 
-def _on_transcription_result(result: TranscriptionResult | TranscriberError) -> None:
-    """Вывод результата STT в консоль (вызывается из worker-потока)."""
+def _on_transcription_result(
+    result: TranscriptionResult | TranscriberError,
+    reply_worker: ReplyWorker | None = None,
+) -> None:
+    """Результат STT: печать + submit в reply (из worker-потока STT, неблокирующе)."""
     if isinstance(result, TranscriberError):
         log.error("STT: %s", result)
         return
     if result.empty:
         print(f"[STT] {result.path.name}: (речь не распознана)")
-    else:
-        print(f"[STT] {result.path.name} ({result.language or '?'}): {result.text}")
+        return
+    print(f"[STT] {result.path.name} ({result.language or '?'}): {result.text}")
+    if reply_worker is not None and not reply_worker.submit(result):
+        log.info("Ответ не поставлен в очередь: %s", result.path.name)
+
+
+def _on_reply_result(result: ReplyResult | ReplyError) -> None:
+    """Итог ответа (из reply-worker): печать/лог."""
+    if isinstance(result, ReplyError):
+        log.error("Reply: %s", result)
+        return
+    print(
+        f"[REPLY] {result.reply_text} "
+        f"(llm={result.llm_s:.2f}с tts={result.tts_s:.2f}с play={result.play_s:.2f}с)"
+    )
+
+
+def _build_llm_backend(cfg: Config) -> OpenAiChatClient | None:
+    """Cloud opt-in: reply_enabled ∧ base_url ∧ ключ из env. Ключ не логируем [У3]."""
+    if not cfg.reply_enabled:
+        log.info("llm-config: reply_enabled=false — ответы отключены")
+        return None
+    if not cfg.llm_base_url:
+        log.info("llm-config: llm_base_url пуст — LLM отключён, работает только STT")
+        return None
+    api_key = os.environ.get(cfg.llm_api_key_env, "")
+    if not api_key:
+        log.warning(
+            "llm-config: env-переменная %s пуста — LLM отключён "
+            "(значение ключа не хранится в конфиге)",
+            cfg.llm_api_key_env,
+        )
+        return None
+    backend = OpenAiChatClient(
+        base_url=cfg.llm_base_url,
+        model=cfg.llm_model,
+        api_key=api_key,
+        timeout_s=cfg.llm_timeout_s,
+        persona_path=default_persona_path(),
+    )
+    log.info("llm-endpoint: %s/v1/chat/completions (model=%s)", cfg.llm_base_url, cfg.llm_model)
+    return backend
+
+
+def _build_tts(cfg: Config) -> TtsBackend | None:
+    """TTS по cfg.tts_backend: piper (локально) | mimo (облако, тест)."""
+    if cfg.tts_backend == "mimo":
+        base = cfg.tts_base_url or cfg.llm_base_url
+        api_key = os.environ.get(cfg.llm_api_key_env, "")
+        from martin_voice.tts.mimo_tts import MimoTtsSynthesizer
+
+        tts = MimoTtsSynthesizer(
+            base_url=base,
+            api_key=api_key,
+            voice=cfg.mimo_tts_voice,
+            timeout_s=30.0,
+        )
+        log.info(
+            "TTS backend=mimo (MiMo-V2.5-TTS), base=%s, voice=%s",
+            base or "<пусто>",
+            cfg.mimo_tts_voice,
+        )
+        return tts
+    from martin_voice.tts.piper_synth import PiperSynthesizer
+
+    log.info("TTS backend=piper (локально), voice=%s", cfg.tts_voice)
+    return PiperSynthesizer(
+        model_dir=BASE_DIR / "models" / "piper",
+        voice=cfg.tts_voice,
+        voice_en=cfg.tts_voice_en,
+        speed=cfg.tts_speed,
+    )
 
 
 def _shutdown_worker(worker: TranscriptionWorker) -> None:
@@ -182,6 +260,19 @@ def _shutdown_worker(worker: TranscriptionWorker) -> None:
             "STT worker НЕ подтвердил остановку; осталось заданий: %d, в работе: %s",
             report.remaining_tasks,
             report.in_progress,
+        )
+
+
+def _shutdown_reply(reply_worker: ReplyWorker | None) -> None:
+    if reply_worker is None:
+        return
+    report = reply_worker.shutdown(timeout=10.0)
+    if report.thread_stopped:
+        log.info("Reply worker остановлен; осталось заданий: %d", report.remaining_tasks)
+    else:
+        log.warning(
+            "Reply worker НЕ подтвердил остановку; осталось заданий: %d (возможен активный запрос)",
+            report.remaining_tasks,
         )
 
 
@@ -203,10 +294,33 @@ def run_app(cfg: Config) -> int:
         max_duration_s=cfg.max_duration_s,
     )
     transcriber = SpeechTranscriber(download_root=BASE_DIR / "models" / "whisper")
-    worker = TranscriptionWorker(transcriber, on_result=_on_transcription_result)
+
+    # --- Stage 3: LLM backend (opt-in) + TTS (фон) + player + reply-worker ---
+    backend = _build_llm_backend(cfg)
+    tts: TtsBackend | None = None
+    if cfg.reply_enabled and cfg.tts_enabled:
+        tts = _build_tts(cfg)
+    player = WavPlayer(device=cfg.output_device)
+    reply_worker: ReplyWorker | None = None
+    if cfg.reply_enabled and backend is not None:
+        reply_worker = ReplyWorker(
+            backend=backend,
+            tts=tts,
+            player=player,
+            on_result=_on_reply_result,
+        )
+
+    def _stt_on_result(result: TranscriptionResult | TranscriberError) -> None:
+        _on_transcription_result(result, reply_worker)
+
+    worker = TranscriptionWorker(transcriber, on_result=_stt_on_result)
 
     def _on_ptt_event(name: str, payload: dict) -> None:
-        """Из control-потока PTT: только enqueue готового WAV, без блокировки записи."""
+        """Из control-потока PTT: enqueue WAV / отмена устаревшего ответа; не блокирует [У6]."""
+        if name == "recording_started":
+            if reply_worker is not None:
+                reply_worker.cancel_pending()  # У4: новый PTT отменяет ответ
+            return
         if name != "recording_stopped":
             return
         path_str = payload.get("path")
@@ -233,7 +347,7 @@ def run_app(cfg: Config) -> int:
     listener = make_listener(event_queue)
 
     def _stt_load_thread() -> None:
-        """Загрузка модели вне control-потока: PTT работает и до готовности STT."""
+        """Загрузка модели вне control-потока: PTT работает и до готовности STT [У6]."""
         try:
             transcriber.load()
             log.info("STT активирован (is_ready=True)")
@@ -241,6 +355,18 @@ def run_app(cfg: Config) -> int:
             log.error("STT отключён, PTT продолжает работу: %s", exc)
         except Exception as exc:  # защита фонового потока
             log.error("Неожиданная ошибка загрузки STT (%s): %s", "load", exc)
+
+    def _tts_load_thread() -> None:
+        """Загрузка/проверка TTS вне control-потока [У6]; ошибка → text-only ответы."""
+        if tts is None:
+            return
+        try:
+            tts.load()
+            log.info("TTS активирован (is_ready=True)")
+        except TtsError as exc:
+            log.error("TTS отключён, ответы будут текстом: %s", exc)
+        except Exception as exc:
+            log.error("Неожиданная ошибка загрузки TTS (%s): %s", "tts-load", exc)
 
     try:
         try:
@@ -251,7 +377,11 @@ def run_app(cfg: Config) -> int:
         _install_console_handler(emergency_finalize)
         listener.start()
         worker.start()
+        if reply_worker is not None:
+            reply_worker.start()
         threading.Thread(target=_stt_load_thread, name="stt-load", daemon=True).start()
+        if tts is not None:
+            threading.Thread(target=_tts_load_thread, name="tts-load", daemon=True).start()
         threading.Thread(target=_stdin_loop, args=(event_queue,), name="stdin", daemon=True).start()
 
         log.info(
@@ -265,6 +395,10 @@ def run_app(cfg: Config) -> int:
         )
         log.info("Удерживайте %s для записи. Команды: list / use N / quit", cfg.ptt_key)
         log.info("STT: загрузка модели в фоне; распознавание после ready")
+        if reply_worker is not None:
+            log.info("Reply: LLM+TTS в фоне; новый PTT отменяет устаревший ответ")
+        else:
+            log.info("Reply отключён — работает только STT (как в Этапе 2)")
 
         while not stop_event.is_set():
             try:
@@ -287,7 +421,16 @@ def run_app(cfg: Config) -> int:
         def cleanup_stt() -> None:
             _shutdown_worker(worker)
 
-        for cleanup in (cleanup_stt, controller.shutdown, recorder.close, listener.stop):
+        def cleanup_reply() -> None:
+            _shutdown_reply(reply_worker)
+
+        for cleanup in (
+            cleanup_stt,
+            cleanup_reply,
+            controller.shutdown,
+            recorder.close,
+            listener.stop,
+        ):
             try:
                 cleanup()
             except Exception as exc:
@@ -303,15 +446,55 @@ def run_app(cfg: Config) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="martin_voice",
-        description="MartinVoice Stage 1: запись речи по удержанию Left Ctrl.",
+        description="MartinVoice: запись PTT, локальный STT и голосовой ответ (Stage 3).",
     )
     parser.add_argument(
         "--list-devices",
         action="store_true",
         help="показать аудиоустройства ввода и выйти",
     )
+    parser.add_argument(
+        "--mode",
+        choices=("voice", "text", "stt"),
+        default=None,
+        help=(
+            "вариант голосового ответа на этот запуск (не пишется в config.json): "
+            "voice — STT+LLM+озвучка (по умолчанию); "
+            "text — STT+LLM, ответ текстом без озвучки; "
+            "stt — только распознавание (как Этап 2)"
+        ),
+    )
+    parser.add_argument(
+        "--tts",
+        choices=("piper", "mimo"),
+        default=None,
+        help="TTS-бэкенд на этот запуск: piper (локально) | mimo (MiMo-V2.5-TTS, облако)",
+    )
+    parser.add_argument(
+        "--mock-llm",
+        action="store_true",
+        help=(
+            "поднять локальный мок OpenAI-совместимого LLM внутри процесса "
+            "(проверка цепочки без внешнего API и ключа)"
+        ),
+    )
     parser.add_argument("--version", action="version", version=f"MartinVoice {__version__}")
     return parser.parse_args(argv)
+
+
+def apply_mode(cfg: Config, mode: str | None, tts: str | None = None) -> Config:
+    """Переопределяет reply/tts по режиму запуска (только в памяти, config.json не трогаем)."""
+    if mode == "voice":
+        cfg.reply_enabled = True
+        cfg.tts_enabled = True
+    elif mode == "text":
+        cfg.reply_enabled = True
+        cfg.tts_enabled = False
+    elif mode == "stt":
+        cfg.reply_enabled = False
+    if tts in ("piper", "mimo"):
+        cfg.tts_backend = tts
+    return cfg
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -327,8 +510,27 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
+    cfg = apply_mode(cfg, args.mode, args.tts)
     setup_logging(cfg.log_level, log_dir=BASE_DIR / "logs")
-    return run_app(cfg)
+
+    mock_server = None
+    if args.mock_llm:
+        from martin_voice.llm.mock_server import start_mock_llm
+
+        cfg.reply_enabled = True
+        cfg.tts_enabled = True
+        mock_server, base_url = start_mock_llm()
+        cfg.llm_base_url = base_url
+        if not os.environ.get(cfg.llm_api_key_env):
+            os.environ[cfg.llm_api_key_env] = "mock-key"  # только в этом процессе
+        log.info("Mock LLM: %s (ключ env подставлен для теста)", cfg.llm_api_key_env)
+    try:
+        return run_app(cfg)
+    finally:
+        if mock_server is not None:
+            from martin_voice.llm.mock_server import stop_mock_llm
+
+            stop_mock_llm(mock_server)
 
 
 if __name__ == "__main__":

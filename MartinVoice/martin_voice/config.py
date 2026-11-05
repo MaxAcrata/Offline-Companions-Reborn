@@ -29,6 +29,20 @@ class Config:
     output_dir: str = "recordings"
     log_level: str = "INFO"
     tail_ms: int = 120
+    # Stage 3: голосовой ответ (STT → LLM → TTS)
+    reply_enabled: bool = True
+    llm_base_url: str = ""  # только корень сервера; "" = LLM выключен
+    llm_model: str = "mimo-v2-flash"
+    llm_api_key_env: str = "MARTIN_VOICE_API_KEY"  # ИМЯ env-переменной, не значение
+    llm_timeout_s: float = 15.0
+    tts_enabled: bool = True
+    tts_backend: str = "piper"  # "piper" (локально) | "mimo" (облако, тест)
+    tts_voice: str = "ru_RU-irina-medium"
+    tts_voice_en: str = "en_US-lessac-medium"
+    mimo_tts_voice: str = "mimo_default"  # голос MiMo-V2.5-TTS
+    tts_base_url: str = ""  # "" = брать llm_base_url; только корень, без /v1/
+    tts_speed: float = 1.0
+    output_device: int | None = None  # None = системный дефолт
 
 
 def config_path(base_dir: Path) -> Path:
@@ -137,4 +151,55 @@ def _validated(name: str, value: object) -> object:
         if not isinstance(value, str) or value.upper() not in _LOG_LEVELS:
             raise ValueError(value)
         return value.upper()
+    if name in ("reply_enabled", "tts_enabled"):
+        if not isinstance(value, bool):
+            raise ValueError(value)
+        return value
+    if name in ("llm_base_url", "tts_base_url"):
+        # У3: только корень сервера (http/https), без /v1/ и путей API
+        if not isinstance(value, str):
+            raise ValueError(value)
+        url = value.strip()
+        if url == "":
+            return ""
+        if not (url.startswith("http://") or url.startswith("https://")):
+            raise ValueError(value)
+        if "/v1/" in url or url.rstrip("/").endswith("/v1"):
+            raise ValueError("укажите корень сервера без /v1/ и путей API")
+        return url.rstrip("/")
+    if name == "tts_backend":
+        if not isinstance(value, str) or value not in ("piper", "mimo"):
+            raise ValueError(value)
+        return value
+    if name == "mimo_tts_voice":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(value)
+        return value.strip()
+    if name == "llm_model":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(value)
+        return value.strip()
+    if name == "llm_api_key_env":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(value)
+        return value.strip()
+    if name == "llm_timeout_s":
+        bad = isinstance(value, bool) or not isinstance(value, int | float)
+        if bad or not 1.0 <= value <= 120.0:
+            raise ValueError(value)
+        return float(value)
+    if name in ("tts_voice", "tts_voice_en"):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(value)
+        return value.strip()
+    if name == "tts_speed":
+        if isinstance(value, bool) or not isinstance(value, int | float) or not 0.5 <= value <= 2.0:
+            raise ValueError(value)
+        return float(value)
+    if name == "output_device":
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(value)
+        return value
     raise ValueError(name)

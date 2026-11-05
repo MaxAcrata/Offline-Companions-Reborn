@@ -12,8 +12,10 @@
 - Модель STT загружается один раз в фоне; PTT работает уже до готовности модели.
 - Распознавание полностью локально (CPU, int8); после первой загрузки — offline.
 
-**Этап 3 (STT → LLM → TTS → голосовой ответ)** — в разработке: см. план
-`STAGE3_PLAN` / отчёт по итогам.
+**Этап 3 (голосовой ответ) реализован:** STT → LLM (opt-in, облако OpenAI-совм.) →
+Piper TTS → воспроизведение. Включается конфигом `llm_base_url` + env-ключом
+`MARTIN_VOICE_API_KEY`; голоса: `scripts/download_piper_voice.py`.
+Новый PTT **отменяет** устаревший ответ. Подробности: `STAGE3_REPORT.md`.
 
 Исходный репозиторий: https://github.com/MaxAcrata/Martin-voice
 
@@ -38,12 +40,26 @@ py -3.12 -m venv .venv
 
 ## Запуск
 
+Варианты голосового ответа — по одному `.bat` на режим (`--mode` действует только
+на этот запуск, `config.json` не меняется):
+
+| Bat | Режим | Что делает |
+|---|---|---|
+| `run_voice_reply.bat` | `--mode voice` | **полный ответ:** STT → LLM → озвучка Piper (нужны `llm_base_url` + `MARTIN_VOICE_API_KEY`) |
+| `run_voice_reply_mimo_tts.bat` | `--mode voice --tts mimo` | STT → LLM → озвучка **MiMo-V2.5-TTS** (облако, API-ключ тот же; сейчас free) |
+| `run_voice_reply_mock.bat` | `--mode voice --mock-llm` | то же, но LLM — **встроенный локальный мок** (без API-ключа и интернета): быстрая проверка цепочки и голоса |
+| `run_text_reply.bat` | `--mode text` | STT → LLM, ответ **текстом** в консоль, без озвучки |
+| `run_stt_only.bat` | `--mode stt` | **только распознавание** (Этап 2): без LLM/TTS, без ключа |
+| `run_martin_voice.bat` | без флага | старт с настройками `config.json` |
+
 ```powershell
 # удобно:
-.\run_martin_voice.bat
+.\run_voice_reply.bat          # полный голосовой ответ
+.\run_text_reply.bat           # ответ LLM текстом
+.\run_stt_only.bat             # только [STT]
 
 # или вручную:
-.\.venv\Scripts\python.exe -m martin_voice
+.\.venv\Scripts\python.exe -m martin_voice --mode voice
 ```
 
 При первом запуске приложение покажет таблицу аудиоустройств и попросит выбрать
@@ -172,10 +188,22 @@ py -3.12 -m venv .venv
 | `output_dir` | `"recordings"` | папка для WAV |
 | `log_level` | `"INFO"` | уровень журналирования |
 | `tail_ms` | `120` | сколько миллисекунд писать после отпускания клавиши |
+| `reply_enabled` | `true` | голосовой ответ (Этап 3) вкл/выкл |
+| `llm_base_url` | `""` | **корень** сервера LLM (без `/v1/...`); `""` = LLM выкл |
+| `llm_model` | `"xiaomi/mimo-v2.6-flash"` | имя модели |
+| `llm_api_key_env` | `"MARTIN_VOICE_API_KEY"` | имя env-переменной с ключом (значение не в конфиге) |
+| `llm_timeout_s` | `15.0` | таймаут запроса LLM |
+| `tts_enabled` | `true` | TTS вкл/выкл |
+| `tts_backend` | `"piper"` | TTS-бэкенд: `piper` (локально) \| `mimo` (MiMo-V2.5-TTS, облако) |
+| `tts_voice` / `tts_voice_en` | `ru_RU-irina-medium` / `en_US-lessac-medium` | голоса Piper |
+| `mimo_tts_voice` | `mimo_default` | голос MiMo-V2.5-TTS (`mimo_default`, `Chloe`, `Mia`, …) |
+| `tts_base_url` | `""` | base для MiMo TTS; `""` = брать `llm_base_url` |
+| `tts_speed` | `1.0` | скорость речи Piper (0.5–2.0) |
+| `output_device` | `null` | индекс устройства вывода (`null` = системный дефолт) |
 
 ## Смежные документы
 
-- `STAGE2_PLAN.md` — план Этапа 2 (STT)
-- `STAGE2_REPORT.md` — отчёт Этапа 2 (фактические результаты)
+- `STAGE2_PLAN.md` / `STAGE2_REPORT.md` — Этап 2 (STT)
+- `STAGE3_REPORT.md` — Этап 3 (голосовой ответ), фактические результаты
 - `AUDIT_STAGE1.md` — аудит Этапа 1
 - Корневой `AGENTS.md` репозитория OCRS — правила разработки
