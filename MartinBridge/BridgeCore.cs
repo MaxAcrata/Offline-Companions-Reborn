@@ -140,6 +140,15 @@ namespace MartinBridge
 			return SessionEvent.None;
 		}
 
+        /// <summary>Invalidate queued/active session evidence if the local player object changes
+        /// while the network layer still exposes the same world UID (fast reload/respawn).</summary>
+        public void AdvanceSessionEpoch(string reason)
+        {
+            if (!InSession) return;
+            SessionEpoch++;
+            AbortActive(reason, out _);
+        }
+
 		/// <summary>
 		/// F9 core: fresh evaluation + CommandGate + pinned verification record.
 		/// Never trusts a stale probe snapshot. Supersedes (aborts) a previous active verification.

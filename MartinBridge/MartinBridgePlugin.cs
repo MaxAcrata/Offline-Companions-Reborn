@@ -18,11 +18,11 @@ namespace MartinBridge
 	/// </summary>
 	[BepInPlugin(PluginGuid, PluginName, PluginVersion)]
 	[BepInDependency("Maddhattr.OfflineCompanionsReborn", BepInDependency.DependencyFlags.HardDependency)]
-	public class MartinBridgePlugin : BaseUnityPlugin
+	public partial class MartinBridgePlugin : BaseUnityPlugin
 	{
 		public const string PluginGuid = "Martin.Bridge";
 		public const string PluginName = "MartinBridge";
-		public const string PluginVersion = "0.1.4-a0";
+		public const string PluginVersion = "0.2.0-a";
 
 		private const string OcrsGuid = "Maddhattr.OfflineCompanionsReborn";
 		private const int MaxConsecutiveErrors = 20;
@@ -76,11 +76,12 @@ namespace MartinBridge
 				_followCloseGainM = Config.Bind("Command", "FollowCloseGainMeters", 2f,
 					"Closing attributable to the NPC (player's own approach subtracted) needed for approach evidence.");
 
-				_core = new BridgeCore(PersistBoundId, s => Logger.LogWarning("follow " + s));
+				_core = new BridgeCore(PersistBoundId, OnCoreAbort);
 				_core.Restore(_boundIdCfg.Value);
 				_cacheGate = new RefreshGate(_cacheRefreshS.Value);
 				_verdictPolicy = new VerdictPolicy();
 				_active = true;
+                InitializeHttp();
 
 				Logger.LogInfo($"MartinBridge {PluginVersion} loaded. OCRS GUID={OcrsGuid} (hard dependency). "
 					+ "Instance pinning, session epochs, honest observation levels (no success status). "
@@ -97,6 +98,7 @@ namespace MartinBridge
 
 		private void OnDestroy()
 		{
+            StopHttp();
 			if (_core != null && _core.Active != null)
 			{
 				_core.AbortActive("plugin destroyed", out _); // logged via onAbort with CommandId
@@ -133,6 +135,7 @@ namespace MartinBridge
 			try
 			{
 				TickWorldWatch();
+                TickHttp();
 				RefreshCacheIfDue(force: false);
 
 				_probeTimer -= Time.unscaledDeltaTime;
@@ -185,6 +188,7 @@ namespace MartinBridge
 
 		private void Disable(string reason)
 		{
+            StopHttp();
 			if (_core != null && _core.Active != null)
 			{
 				_core.AbortActive("plugin disabled: " + reason, out _); // logged via onAbort
@@ -218,6 +222,25 @@ namespace MartinBridge
 			}
 
 			SessionEvent ev = _core.UpdateSession(netPresent && uid != 0, uid);
+            bool playerBoundary = false;
+            if (_httpStore != null)
+            {
+                int playerInstance = Player.m_localPlayer != null ? Player.m_localPlayer.GetInstanceID() : 0;
+                if (_httpPlayerSeen && playerInstance != _httpPlayerInstance)
+                {
+                    _core.AdvanceSessionEpoch("local player changed");
+                    playerBoundary = true;
+                }
+                _httpPlayerSeen = true;
+                _httpPlayerInstance = playerInstance;
+            }
+            if ((ev != SessionEvent.None || playerBoundary) && _httpStore != null)
+            {
+                // Never attach an old-world cache to a newly published session stamp.
+                StateProbe.ClearCache();
+                PublishHttpUnavailable();
+                _publishAt = Time.unscaledTime + 0.25f;
+            }
 			if (ev == SessionEvent.Started)
 			{
 				Logger.LogInfo($"session started: epoch #{_core.SessionEpoch}, world uid {_core.WorldUid}");
@@ -244,7 +267,7 @@ namespace MartinBridge
 
 			if (result.State != prev || result.Detail != prevDetail)
 			{
-				Logger.LogInfo($"bind-state: {result.State} — {result.Detail}");
+				Logger.LogInfo(_httpTransport == null ? $"bind-state: {result.State} — {result.Detail}" : $"bind-state: {result.State}");
 			}
 
 			List<CompanionSetup> inst = StateProbe.FindByIdInCache(_core.BoundId);
@@ -278,7 +301,7 @@ namespace MartinBridge
 				+ "a fresh F9 may re-bind immediately by name");
 		}
 
-		private void StartFollowTest()
+		private string StartFollowTest(string httpId = null)
 		{
 			// Fresh validation right before the call — never trust the probe snapshot (R2-1 gate kept).
 			RefreshCacheIfDue(force: true);
@@ -289,29 +312,29 @@ namespace MartinBridge
 			bool playerAlive = player != null && !player.IsDead();
 			if (!CommandGate.AllowCommand(fresh, playerAlive, _core.InSession, out string why))
 			{
-				Logger.LogWarning("command follow_player REFUSED: " + why);
-				return;
+				Logger.LogWarning(httpId == null ? "command follow_player REFUSED: " + why : "HTTP command refused by game guards");
+				return !_core.InSession ? "session_unavailable" : !playerAlive ? "player_unavailable" : fresh.State == BindState.Bound ? "binding_unavailable" : BindingCode(fresh.State);
 			}
 
 			List<CompanionSetup> inst = StateProbe.FindByIdInCache(_core.BoundId);
 			if (inst.Count != 1)
 			{
 				Logger.LogWarning("command follow_player REFUSED: bound instance count=" + inst.Count);
-				return;
+				return "binding_unavailable";
 			}
 
 			CompanionSetup setup = inst[0];
 			if (!StateProbe.ValidateForCommand(setup, LocalOwnerId(), out string problem))
 			{
-				Logger.LogWarning("command follow_player REFUSED: " + problem);
-				return;
+				Logger.LogWarning(httpId == null ? "command follow_player REFUSED: " + problem : "HTTP command refused: invalid companion");
+				return "binding_unavailable";
 			}
 
 			CompanionAI ai = setup.GetComponent<CompanionAI>();
 			if (ai == null)
 			{
 				Logger.LogWarning("command follow_player REFUSED: CompanionAI component missing");
-				return;
+				return "binding_unavailable";
 			}
 
 			// Pin the exact instance + player + session (R2-2/R2-3).
@@ -337,38 +360,41 @@ namespace MartinBridge
 			if (!outcome.Started)
 			{
 				Logger.LogWarning("command follow_player REFUSED: " + outcome.Refusal);
-				return;
+				return "binding_unavailable";
 			}
 
-				_pinnedTargetGo = player.gameObject;
-				_pinnedSetup = setup;
-				_npcStartPos = setup.transform.position;
-				_playerStartPos = player.transform.position;
-				_followStart = Time.unscaledTime;
-				_lastLoggedStatus = FollowStatus.FollowTargetSet;
-				_verdictPolicy.Reset();
+			_activeHttpId = httpId;
+                _pinnedTargetGo = player.gameObject;
+			_pinnedSetup = setup;
+			_npcStartPos = setup.transform.position;
+			_playerStartPos = player.transform.position;
+			_followStart = Time.unscaledTime;
+			_lastLoggedStatus = FollowStatus.FollowTargetSet;
+			_verdictPolicy.Reset();
 
-				try
-				{
-					ai.SetFollowTarget(player.gameObject);
+			try
+			{
+				ai.SetFollowTarget(player.gameObject);
+                    _httpStore?.Called(httpId);
 
-					// Deviation note: the in-game Direct* path also runs MHR_Owner.TakeControl /
-					// CancelExistingActions (internal). GetFollowTarget() read-back is only a LOCAL
-					// fact that the target was set — NOT proof of AI follow execution (R3-1).
-					Logger.LogInfo($"command follow_player #{outcome.CommandId} CALLED (id={_core.BoundId}, "
-						+ $"npc#{req.NpcInstanceId}/{req.NpcZdoId}) — fact of call only. "
-						+ "GetFollowTarget() will only confirm the locally set target; follow execution "
-						+ "is never declared proven in Stage A-0.");
-				}
-				catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
-				{
-					throw;
-				}
-				catch (Exception e)
-				{
-					_core.AbortActive("SetFollowTarget threw " + e.GetType().Name, out _); // logged via onAbort
-					Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
-				}
+				// Deviation note: the in-game Direct* path also runs MHR_Owner.TakeControl /
+				// CancelExistingActions (internal). GetFollowTarget() read-back is only a LOCAL
+				// fact that the target was set — NOT proof of AI follow execution (R3-1).
+				Logger.LogInfo($"command follow_player #{outcome.CommandId} CALLED (id={_core.BoundId}, "
+					+ $"npc#{req.NpcInstanceId}/{req.NpcZdoId}) — fact of call only. "
+					+ "GetFollowTarget() will only confirm the locally set target; follow execution "
+					+ "is never declared proven in Stage A-0.");
+			}
+			catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
+			{
+				throw;
+			}
+			catch (Exception e)
+			{
+				_core.AbortActive("SetFollowTarget threw " + e.GetType().Name, out _); // logged via onAbort
+				Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
+			}
+            return null;
 		}
 
 		private void TickFollowTest()
@@ -407,6 +433,7 @@ namespace MartinBridge
 
 			FollowStatus st = _core.TickVerify(guard, out string detail);
 			_verdictPolicy.OnStatus(st);
+            ObserveHttp(v, st);
 			if (st == FollowStatus.Aborted)
 			{
 				return; // terminal abort is logged via BridgeCore.onAbort with CommandId

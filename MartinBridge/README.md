@@ -1,105 +1,119 @@
-# MartinBridge — Stage A-0 (rev5)
+# MartinBridge — Stage A local HTTP/JSON (0.2.0-a)
 
-Минимальный экспериментальный BepInEx-плагин-мост к OCRS (Offline Companions Reborn 1.5.8).
-Читает состояние компаньона, привязывается к постоянному `HC_CompanionId` Мартина и проверяет
-одну безопасную команду — `CompanionAI.SetFollowTarget()`.
+Opt-in loopback transport over Stage A-0 rev5. F9/F10, sticky identity, owner checks,
+instance/session guards and honest observation levels remain the gameplay path.
+HTTP dispatch calls that same path; it does not add an independent NPC controller.
+OCRS and MartinVoice sources are unchanged. No DLL is deployed by the build.
 
-Ревизия 5 исправляет блокеры `CODEX_STAGE_A0_ACCEPTANCE_REV4.md` (A4-1, A4-2). Ограничения
-соблюдены: **без reflection, без записи ZDO, без HTTP, без Harmony-патчей**; игровые объекты
-трогаются только из `Update()` (главный поток Unity); ничего не устанавливается в игровой
-профиль автоматически.
+The specification is `STAGE_A_HTTP_JSON_SPEC.md` (read-only contract). Decisions and
+bounded-storage details are in `STAGE_A_IMPLEMENTATION_NOTES.md`; historical A-0
+results remain in `STAGE_A0_REPORT.md`. Independent review and live Valheim smoke
+are required before accepting Stage A. Passing unit tests is not gameplay proof.
 
-## Состав
+## Build in the developer worktree
 
-| Файл | Назначение |
-|---|---|
-| `MartinBridgePlugin.cs` | Unity-оболочка: `Update()`-цикл, F9/F10, чтение фактов, лог |
-| `BridgeCore.cs` | основная логика решений: привязка, сессии, команды, abort-логирование |
-| `StateProbe.cs` | кэш компаньонов + проба состояния (public API + чтение ZDO `HC_*`) |
-| `MartinBinder.cs` | sticky-привязка к `HC_CompanionId` (10 явных состояний) |
-| `FollowVerifier.cs` | уровни наблюдений; **статуса успеха нет** (R3-1) |
-| `CommandGate.cs` / `RefreshGate.cs` / `ModeNames.cs` | допуск команды; учёт сканов кэша |
-| `build.ps1` / `check_assembly.ps1` | сборка, проверки, метаданные DLL |
-| `CHECKLIST.md` / `STAGE_A0_REPORT.md` | ручной прогон и отчёт об исправлениях |
-
-Разрешение объекта, факты мира и вычисление движения остаются в оболочке (нормальный адаптер);
-тесты исполняют `BridgeCore` + чистые классы, wiring-scan подтверждает их реальные вызовы.
-
-## Требования и сборка
-
-- Windows 11, .NET SDK 8, Valheim с BepInEx (путь в `Environment.props`);
-  собранный `src/Companions/bin/Release/net472/Companions.dll` (уже есть; **не собирайте
-  `Companions.csproj`** — у него deploy-таргет в игровой профиль).
+The worktree does not inherit ignored `Environment.props` or the already-built
+OCRS output. Supply read-only reference locations explicitly:
 
 ```powershell
-cd D:\Projects\Offline-Companions-Reborn\MartinBridge
-powershell -ExecutionPolicy Bypass -File .\build.ps1
+cd D:\Projects\MartinBridge-Codex
+powershell -NoProfile -ExecutionPolicy Bypass -File MartinBridge\build.ps1 `
+  -ValheimDir 'D:\Steam\steamapps\common\Valheim' `
+  -CompanionsAssemblyPath 'D:\Projects\Offline-Companions-Reborn\src\Companions\bin\Release\net472\Companions.dll'
 ```
 
-> `build.ps1` восстанавливает `ProgramFiles`/`ALLUSERSPROFILE` и т.п., если среда их не передаёт.
+After restore, `-NoRestore` runs offline using the package cache. The plugin targets
+net472 and console tests target net8.0. No new NuGet/runtime packages were added.
+Do not build Companions.csproj or the full solution: OCRS has a deploy target.
+Artifact: `MartinBridge/bin/Release/net472/MartinBridge.dll`. Only after separate
+authorization, manually copy **only that DLL** into an experimental profile.
+Never copy game, Unity, BepInEx or Companions assemblies beside it.
 
-## Установка в игру (ТОЛЬКО вручную)
+## Local configuration and secret
 
-В `...\profiles\New\BepInEx\plugins\MartinBridge\` положить **только** `MartinBridge.dll`.
-Не копировать рядом `Companions.dll`/игровые сборки (типовая идентичность). OCRS в профиле
-обязателен (hard dependency). Удаление каталога — полный откат.
+HTTP defaults OFF. Configuration is created by BepInEx when the plugin loads.
+The audit/developer does not edit the game's profile automatically. In its `[Http]`
+section, these startup-only settings are supported:
 
-## Поведение (rev4)
+| Key | Default | Accepted range |
+|---|---|---|
+| HttpEnabled | false | true opts in |
+| HttpHost | 127.0.0.1 | exactly 127.0.0.1 |
+| HttpPort | 8765 | 1024..65535 |
+| HttpToken | empty | exactly 64 hex characters; generate random 32 bytes |
+| HttpQueueCapacity | 16 | 1..16 |
+| HttpBodyMaxBytes | 4096 | 1..4096 |
 
-**Привязка (sticky).** Первичный выбор по имени («Martin»), далее — только по `HC_CompanionId`.
-ID сохраняется при выгрузке/смерти и между перезапусками; автоподмены однофамильцем нет.
-Явный сброс — **F10**. После F10 свежий **F9 может сразу перепривязаться по имени** (это
-намеренно: сброс явно разрешает имя; задержки до следующего probe нет).
+Generate a secret locally (do not paste it into a report, chat, repo or URL):
 
-**Сессии.** Выход в меню (`ZNet=null`/`WorldUID=0`) — сессия теряется, активное наблюдение
-завершается `ABORTED`; повторный вход (даже в тот же мир) — новая сессия (новый epoch).
-Перед командой проверяется живой локальный игрок; `BridgeCore` доверяет **своему** состоянию
-сессии, а не полям запроса.
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+$localSecret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+# Set HttpToken in the local cfg to $localSecret, outside version control.
+# Keep the value only in your local environment, then clear it when finished.
+```
 
-**Команда follow_player (F9) — уровни наблюдений (успеха нет, A4-1).**
-Вызов фиксирует конкретный экземпляр (Unity `GetInstanceID` + `ZDO.m_uid`) и игрока. Статус —
-**текущий** уровень данных тика; история сохраняется в `HighestObservation`:
+Protect the profile cfg with your Windows user ACL. Other processes with access
+to the secret can issue commands. Invalid settings or port conflicts disable
+only HTTP; F9/F10 and OCRS continue. Restart the plugin/game after changes.
+No URL ACL, netsh, elevation or LAN binding is performed by the transport.
 
-1. `FOLLOW TARGET SET` — факт вызова; `GetFollowTarget()` подтверждает **только локально
-   установленную цель**, а не исполнение follow поведением AI (статус успеха не возвращается);
-2. `MOVEMENT OBSERVED` — NPC вообще сдвинулся (наблюдение);
-3. `APPROACH OBSERVED` — **собственное** движение NPC к игроку за вычетом движения игрока
-   **при свежей** проверке уникальности;
-4. `INDETERMINATE` — есть признаки подхода, но уникальность НЕ свежая: даже после ранее
-   достигнутого `APPROACH OBSERVED` текущий статус становится `INDETERMINATE` (видно в логе),
-   а история остаётся в `HighestObservation`;
-5. терминалы: `NOT CONFIRMED` (окно истекло; в деталях — `Highest observation: …`) и `ABORTED`.
+## API v1
 
-Промежуточные стадии **необязательны**: один тик может перейти сразу к `APPROACH OBSERVED`.
+All routes require `Authorization: Bearer <local secret>`. Responses are UTF-8 JSON,
+`Cache-Control: no-store`, with no CORS grant. Each connection handles one request
+and closes. POST requires Content-Length and `application/json` (optional
+`charset=utf-8`). Chunked bodies/Expect are rejected with 400. Four fixed workers,
+backlog 8, headers <=8192 bytes, path <=256, body <=4096, finite read/write deadlines.
+Host must be `127.0.0.1:<configured port>`; use that literal URL.
 
-**Окно наблюдения (A4-2).** Эффективное окно нормализуется **один раз** при старте команды
-(`<=0` → 10 с) и тем же значением пользуются верификатор и политика forced-scan
-(`VerdictPolicy`); живое изменение конфига во время наблюдения не влияет. Политика сканов:
-один forced-scan на upgrade + один на финальный таймаут; при устаревшей уникальности
-состояние честно становится `INDETERMINATE` **без** покадровых сканов (штатные интервальные
-сканы сами возвращают `APPROACH OBSERVED`). Forced-scan обновляет таймстемп gate и поэтому
-откладывает следующий интервальный скан (это нормально и ожидаемо).
+| Method | Path | Meaning |
+|---|---|---|
+| GET | /v1/health | transport and last published session; not gameplay success |
+| GET | /v1/state | last main-thread primitive snapshot; age >2s means stale |
+| POST | /v1/commands | enqueue only `follow_player`, optional UUID client_request_id |
+| GET | /v1/commands/{command_id} | lifecycle of the HTTP command |
 
-**ABORTED — отмена наблюдения, не игрового действия.** Каждый терминальный `ABORTED`
-логируется с `#CommandId` и причиной (supersede / F10 / потеря сессии / смена мира / замена
-экземпляра / смерть и т.п.) и явно указывает: наблюдение отменено, **игровое действие
-(`SetFollowTarget`) не откатывается** и NPC не останавливается.
+```powershell
+$headers = @{ Authorization = 'Bearer ' + $localSecret }
+$base = 'http://127.0.0.1:8765/v1'
+Invoke-RestMethod "$base/health" -Headers $headers
+Invoke-RestMethod "$base/state" -Headers $headers
+$body = @{ command='follow_player'; client_request_id=[guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+$accepted = Invoke-RestMethod "$base/commands" -Method Post -Headers $headers -ContentType 'application/json' -Body $body
+Invoke-RestMethod ($base + '/commands/' + $accepted.command_id) -Headers $headers
+```
 
-**Кэш.** Штатный поиск компаньонов — не чаще `CacheRefreshSeconds` (1 с) и не более одного
-скана за кадр. Forced-scan (upgrade/таймаут/F9/опрос) идёт через тот же gate: он может
-произойти раньше интервала и переносит следующий интервальный скан; покадрового сканирования
-при корректном окне нет (нулевое/отрицательное окно нормализуется, см. выше).
+202 is queued, not called. Commands are dispatched only on the main thread, <=4 per
+frame under a soft 1ms dispatch budget (an individual game call cannot be preempted).
+Queue TTL is 2s. An absent/stale enqueue session, changed world/epoch or invalid
+NPC produces a terminal refused/aborted record without follow. F9, HTTP, F10 and
+session/NPC changes affect the **same** observer. Abort cancels observation, not
+the already-set in-game follow target. No successful execution status is returned:
+`execution_verified` is always false, `invocation=called` is only a fact of call.
+Observation fields distinguish current state and highest historical observation.
 
-Конфиг: `BepInEx\config\Martin.Bridge.cfg`.
+Errors: 400 malformed/unknown body, 401 auth, 404 route/expired record, 405 method
+(with Allow), 409 UUID content conflict, 413 body limit, 415 media type, 503 queue,
+history or UUID capacity. Missing NPC is a terminal command refusal, not HTTP 500.
+GET never calls a game API. Nonfinite numeric state fields become JSON null.
+Companion is null when identity/authorization cannot be established. Publishing
+runs at 4Hz; the existing companion-cache scan policy remains separate.
 
-## Известные ограничения
+History: at most 128 queryable records, terminal retention 60s; active records are
+not evicted. Up to 128 UUID dedup entries persist for the current session so a retry
+after record eviction never repeats an action. Such retry returns the retained
+original result; GET may already be 404. New UUIDs get 503 when the dedup table is
+full until the session changes. UUID-less requests still obey queue/history limits.
 
-- Статус успеха отсутствует умышленно: `GetFollowTarget()` — read-back локального поля
-  (`m_follow`), которое мост сам и установил; исполнение follow-ветки AI им не доказывается.
-- Вызов `SetFollowTarget` идёт в обход штатной цепочки Direct*-команд (`MHR_Owner.TakeControl`,
-  `CancelExistingActions` — internal); в multiplayer сетевое владение не обеспечивается.
-- `mode=0 (Follow)` отличим от «unknown (key absent)», но записанный ноль от реального Follow — нет.
-- Защита сигнатур: компиляция + отключение при `MissingMethodException`/`TypeLoadException`;
-  ошибки `Update` — счётчик с отключением после 20 подряд.
-- **Производительность в игре не измерялась**: по коду ограничен глобальный поиск, но FPS/GC
-  подтверждаются только ручным прогоном.
+## Validation and remaining uncertainty
+
+Use `STAGE_A_MANUAL_TEST.md` for live smoke and `STAGE_A_REPORT.md` for actual automated
+results. Tests include raw loopback sockets, malformed requests, auth, queue/history
+limits, concurrency, lifecycle and fake-main-thread guards. The net8 test process
+is not the Unity/net472 runtime: Mono socket behavior, game timing, multiplayer
+ownership, FPS/GC and runtime assembly compatibility still require manual testing.
+Transport has no request-body/auth logging; existing local A-0 diagnostics remain
+local. Do not publish raw game logs or the profile cfg without sanitizing them.

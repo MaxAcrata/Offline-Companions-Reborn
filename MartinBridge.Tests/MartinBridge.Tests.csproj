@@ -18,6 +18,7 @@
     <Compile Include="..\MartinBridge\VerdictPolicy.cs" Link="VerdictPolicy.cs" />
     <Compile Include="..\MartinBridge\BridgeCore.cs" Link="BridgeCore.cs" />
     <Compile Include="..\MartinBridge\ModeNames.cs" Link="ModeNames.cs" />
+    <Compile Include="..\MartinBridge\Http\*.cs" Link="Http\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

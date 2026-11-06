@@ -1,3 +1,4 @@
+param([string]$CompanionsAssemblyPath = "")
 # Assembly metadata check for MartinBridge.dll (build-time tooling, NOT plugin code).
 # Confirms: net472 target, expected references only, no copied game/plugin assemblies.
 
@@ -47,7 +48,7 @@ $bad = Get-ChildItem (Split-Path $dll) -Filter "*.dll" | Where-Object { $_.Name 
 if ($bad) { $bad | ForEach-Object { Write-Host "  [!!] $($_.Name)"; $failed = $true } } else { Write-Host "  none" }
 
 Write-Host "Companions.dll reference source hash (identity of the compiled-against binary):"
-$companions = Join-Path $root "src\Companions\bin\Release\net472\Companions.dll"
+$companions = if ($CompanionsAssemblyPath) { $CompanionsAssemblyPath } else { Join-Path $root "src\Companions\bin\Release\net472\Companions.dll" }
 if (Test-Path $companions) {
   $sha = (Get-FileHash $companions -Algorithm SHA256).Hash
   Write-Host "  $companions"

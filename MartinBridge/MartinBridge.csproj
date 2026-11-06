@@ -16,6 +16,7 @@
 
   <PropertyGroup>
     <ValheimDir Condition="'$(ValheimDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Valheim</ValheimDir>
+    <CompanionsAssemblyPath Condition="'$(CompanionsAssemblyPath)' == ''">$(MSBuildThisFileDirectory)..\src\Companions\bin\Release\net472\Companions.dll</CompanionsAssemblyPath>
     <ManagedDir Condition="'$(ManagedDir)' == ''">$(ValheimDir)\valheim_Data\Managed</ManagedDir>
     <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(ValheimDir)\BepInEx\core</BepInExCoreDir>
   </PropertyGroup>
@@ -28,7 +29,7 @@
     <!-- OCRS plugin assembly. Private=false on purpose: NEVER copy Companions.dll next to
          MartinBridge.dll — BepInEx loads it once and a second copy would fork the type identity. -->
     <Reference Include="Companions">
-      <HintPath>$(MSBuildThisFileDirectory)..\src\Companions\bin\Release\net472\Companions.dll</HintPath>
+      <HintPath>$(CompanionsAssemblyPath)</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- Same reference set as Companions.csproj (proven binding to this game install). -->
