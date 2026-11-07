@@ -103,15 +103,22 @@ Companion is null when identity/authorization cannot be established. Publishing
 runs at 4Hz; the existing companion-cache scan policy remains separate.
 
 History: at most 128 queryable records, terminal retention 60s; active records are
-not evicted. Up to 128 UUID dedup entries persist for the current session so a retry
-after record eviction never repeats an action. Such retry returns the retained
-original result; GET may already be 404. New UUIDs get 503 when the dedup table is
-full until the session changes. UUID-less requests still obey queue/history limits.
+not evicted. Within the current session, UUID dedup protects active commands and
+continues for 60 monotonic seconds after any terminal outcome. Retries do not
+extend TTL. Within that window a repeat returns the original result without a
+second invocation, including after GET history eviction. At >=60s after completion,
+the UUID expires: reusing it creates a NEW command and can invoke it again. Use a
+new UUID for each new intention; do not retry an old intention after its window.
+The separate UUID table is capped at 128; active/unexpired entries are protected.
+New UUIDs get 503 at capacity until terminal entries expire or the session changes;
+known UUID retries still deduplicate. Expired entries are cleaned lazily on store
+access, allowing more than 128 commands in one long session. Session changes clear
+UUIDs. UUID-less requests still obey queue/history limits.
 
 ## Validation and remaining uncertainty
 
-Use `STAGE_A_MANUAL_TEST.md` for live smoke and `STAGE_A_REPORT.md` for actual automated
-results. Tests include raw loopback sockets, malformed requests, auth, queue/history
+Use `STAGE_A_MANUAL_TEST.md` for live smoke, `STAGE_A_REPORT.md` for baseline automated
+results and [R-004/R-008 report](STAGE_A_R004_R008_REPORT.md) for the TTL/CWD fixes (344/0). Tests include raw loopback sockets, malformed requests, auth, queue/history
 limits, concurrency, lifecycle and fake-main-thread guards. The net8 test process
 is not the Unity/net472 runtime: Mono socket behavior, game timing, multiplayer
 ownership, FPS/GC and runtime assembly compatibility still require manual testing.

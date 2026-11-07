@@ -31,10 +31,10 @@ namespace MartinBridge.Tests
             const string marker = "\"command_id\":\""; int start = response.Json.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
             return response.Json.Substring(start, response.Json.IndexOf('"', start) - start);
         }
-        public static void Run(Action<string, bool, string> check)
+        public static void Run(Action<string, bool, string> check, string[] args)
         {
             _check = check;
-            Protocol(); StoreAndDispatch(); Lifecycle(); LiveSockets(); SourceBoundary();
+            Protocol(); StoreAndDispatch(); IdempotencyRetention(); Lifecycle(); LiveSockets(); SourceBoundary(args);
         }
         private static void Protocol()
         {
@@ -87,7 +87,7 @@ namespace MartinBridge.Tests
             string result = store.Get(id).Json;
             Check("honest terminal semantics", result.Contains("\"status\":\"completed\"") && result.Contains("\"execution_verified\":false") && result.Contains("\"invocation\":\"called\"") && result.Contains("\"highest\":\"approach_observed\""));
             time = 61; Check("terminal TTL", store.Get(id).Code == 404);
-            Check("expired idempotency never repeats action", Id(store.Enqueue("follow_player", request)) == id && !store.TryTake(session, out _));
+            Check("expired UUID creates new request", Id(store.Enqueue("follow_player", request)) != id);
             var queue = new HttpCommandStore(); queue.Publish(session, "{}");
             for (int i = 0; i < 16; i++) Check("bounded queue slot", queue.Enqueue("follow_player", null).Code == 202);
             Check("queue full 503", queue.Enqueue("follow_player", null).Code == 503);
@@ -121,6 +121,141 @@ namespace MartinBridge.Tests
             Check("history bounded without evicting active", history.Enqueue("follow_player", null).Code == 503);
             history.Stop(); Check("shutdown refuses new commands", history.Enqueue("follow_player", null).Code == 503);
             Check("shutdown aborts observing records", history.Health("test").Json.Contains("stopped"));
+        }
+        private static void IdempotencyRetention()
+        {
+            var session = new SessionStamp(1, 42, true);
+            double time = 0;
+            var store = new HttpCommandStore(clock: () => time); store.Publish(session, "{}");
+            string request = Guid.NewGuid().ToString("D"), id = Id(store.Enqueue("follow_player", request));
+            time = 120;
+            Check("queued UUID survives beyond terminal TTL", Id(store.Enqueue("follow_player", request)) == id && store.Get(id).Code == 200);
+            store.TryTake(session, out PendingCommand pending);
+            Check("old queued UUID still refuses by queue TTL", pending == null && store.Get(id).Json.Contains("queue_expired"));
+
+            time = 0; store = new HttpCommandStore(clock: () => time); store.Publish(session, "{}");
+            id = Id(store.Enqueue("follow_player", request));
+            Check("UUID dispatched initially", store.TryTake(session, out pending) && pending.Id == id);
+            store.Called(id);
+            time = 120; store.Publish(session, "{}");
+            Check("observing UUID never expires", Id(store.Enqueue("follow_player", request)) == id && store.Get(id).Json.Contains("observing"));
+            Check("active UUID conflict preserved", store.Enqueue("attack", request).Code == 409);
+            Check("active retry never requeues", !store.TryTake(session, out _));
+            store.Complete(id, "not_confirmed", "observation_window_expired");
+            time = 179.999;
+            Check("terminal TTL starts at completion", store.Get(id).Code == 200 && Id(store.Enqueue("follow_player", request)) == id);
+            Check("unexpired terminal conflict preserved", store.Enqueue("attack", request).Code == 409);
+            Check("terminal retry never requeues", !store.TryTake(session, out _));
+            time = 180; store.Publish(session, "{}");
+            Check("terminal history expires at exactly 60 seconds", store.Get(id).Code == 404);
+            var reused = store.Enqueue("follow_player", request);
+            Check("expired UUID accepted with a new command ID", reused.Code == 202 && Id(reused) != id);
+            Check("expired UUID dispatches new intention exactly once", store.TryTake(session, out pending) && pending.Id == Id(reused) && !store.TryTake(session, out _));
+            Check("new UUID window deduplicates again", Id(store.Enqueue("follow_player", request)) == Id(reused) && !store.TryTake(session, out _));
+
+            time = 0; var full = new HttpCommandStore(clock: () => time); full.Publish(session, "{}");
+            string firstRequest = null, firstId = null, secondRequest = null, secondId = null;
+            bool allAccepted = true;
+            for (int i = 0; i < 128; i++)
+            {
+                string uuid = Guid.NewGuid().ToString("D"); var reply = full.Enqueue("follow_player", uuid);
+                allAccepted &= reply.Code == 202;
+                string commandId = Id(reply);
+                allAccepted &= full.TryTake(session, out pending) && pending != null && pending.Id == commandId;
+                full.Called(commandId);
+                if (i == 0) { firstRequest = uuid; firstId = commandId; }
+                if (i == 1) { secondRequest = uuid; secondId = commandId; }
+            }
+            Check("128 active UUIDs accepted and dispatched", allAccepted);
+            time = 120; full.Publish(session, "{}");
+            Check("active UUID overflow refuses after elapsed TTL", full.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
+            Check("oldest active UUID retained at full capacity", Id(full.Enqueue("follow_player", firstRequest)) == firstId && full.Get(firstId).Code == 200);
+            full.Refuse(firstId, "binding_unavailable");
+            Check("completion does not immediately free protected UUID", full.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
+            time = 179.999;
+            Check("UUID capacity remains full just before TTL", full.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
+            time = 180; full.Publish(session, "{}");
+            Check("expired terminal releases slot amid active UUIDs", full.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 202 && full.Get(firstId).Code == 404);
+            Check("only expired slot released", full.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
+            Check("other active UUID remains protected", Id(full.Enqueue("follow_player", secondRequest)) == secondId && full.Get(secondId).Code == 200);
+
+            // Evict terminal GET history without freeing the UUID protection window.
+            time = 0; var evicted = new HttpCommandStore(clock: () => time); evicted.Publish(session, "{}");
+            var uuids = new List<string>(); var ids = new List<string>();
+            for (int i = 0; i < 128; i++)
+            {
+                // Distinct finish times make eviction order deterministic; tied timestamps have no ordering contract.
+                time = i * 0.001;
+                string uuid = Guid.NewGuid().ToString("D"); uuids.Add(uuid);
+                var reply = evicted.Enqueue("follow_player", uuid); ids.Add(Id(reply));
+                evicted.TryTake(session, out _); evicted.Refuse(Id(reply), "binding_unavailable");
+            }
+            time = 1;
+            for (int i = 0; i < 128; i++)
+            {
+                var reply = evicted.Enqueue("follow_player", null);
+                evicted.TryTake(session, out _); evicted.Complete(Id(reply), "aborted", "superseded");
+            }
+            Check("GET history evicts completed UUID records", ids.All(old => evicted.Get(old).Code == 404));
+            Check("evicted history does not free unexpired UUID capacity", evicted.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
+            time = 59.999;
+            bool dedup = true;
+            for (int i = 0; i < uuids.Count; i++) dedup &= Id(evicted.Enqueue("follow_player", uuids[i])) == ids[i];
+            Check("all evicted UUIDs still deduplicate before TTL", dedup && !evicted.TryTake(session, out _));
+            Check("evicted UUID conflict still detected", evicted.Enqueue("attack", uuids[0]).Code == 409);
+            time = 61; evicted.Publish(session, "{}");
+            allAccepted = true;
+            for (int i = 0; i < uuids.Count; i++)
+            {
+                var reply = evicted.Enqueue("follow_player", uuids[i]);
+                allAccepted &= reply.Code == 202 && Id(reply) != ids[i];
+                allAccepted &= evicted.TryTake(session, out pending) && pending != null && pending.Id == Id(reply);
+                evicted.Refuse(Id(reply), "binding_unavailable");
+            }
+            Check("all evicted UUIDs reclaimed after TTL despite recent retries", allAccepted);
+            Check("reclaimed table still bounded at 128", evicted.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
+
+            foreach (string verdict in new[] { "refused", "aborted", "not_confirmed" })
+            {
+                time = 0; var terminal = new HttpCommandStore(clock: () => time); terminal.Publish(session, "{}");
+                id = Id(terminal.Enqueue("follow_player", request)); terminal.TryTake(session, out _);
+                if (verdict == "refused") terminal.Refuse(id, "binding_unavailable");
+                else { terminal.Called(id); terminal.Complete(id, verdict, "test_terminal"); }
+                time = 59.999;
+                Check(verdict + " UUID protected before TTL", Id(terminal.Enqueue("follow_player", request)) == id && !terminal.TryTake(session, out _));
+                time = 60;
+                Check(verdict + " UUID expires at TTL", Id(terminal.Enqueue("follow_player", request)) != id && terminal.Get(id).Code == 404);
+            }
+
+            time = 0; var longSession = new HttpCommandStore(clock: () => time);
+            bool sequential = true, retries = true, honest = true;
+            var commandIds = new HashSet<string>(); string firstLongId = null;
+            for (int i = 0; i < 1024; i++)
+            {
+                longSession.Publish(session, "{}");
+                string uuid = Guid.NewGuid().ToString("D"); var reply = longSession.Enqueue("follow_player", uuid);
+                if (reply.Code != 202) { sequential = false; break; }
+                id = Id(reply);
+                if (i == 0) firstLongId = id;
+                sequential &= commandIds.Add(id) && longSession.TryTake(session, out pending) && pending != null && pending.Id == id;
+                longSession.Called(id); longSession.Complete(id, "not_confirmed", "observation_window_expired");
+                retries &= Id(longSession.Enqueue("follow_player", uuid)) == id && !longSession.TryTake(session, out _);
+                honest &= longSession.Get(id).Json.Contains("\"execution_verified\":false");
+                time += 1;
+            }
+            Check("long session dispatches 1024 unique commands without epoch change", sequential && commandIds.Count == 1024);
+            Check("long session retries never dispatch twice", retries);
+            Check("long session never claims verified execution", honest);
+            Check("long session removes expired GET history", longSession.Get(firstLongId).Code == 404);
+            int extraAccepted = 0;
+            for (int i = 0; i < 129; i++)
+            {
+                var reply = longSession.Enqueue("follow_player", Guid.NewGuid().ToString("D"));
+                if (reply.Code != 202) break;
+                extraAccepted++; longSession.TryTake(session, out _); longSession.Refuse(Id(reply), "binding_unavailable");
+            }
+            // At t=1024, 59 previous terminal records are younger than 60s: 128 - 59 slots.
+            Check("long session retains bounded UUID and record capacity", extraAccepted == 69 && longSession.Enqueue("follow_player", Guid.NewGuid().ToString("D")).Code == 503);
         }
         private static void Lifecycle()
         {
@@ -202,18 +337,20 @@ namespace MartinBridge.Tests
             }
             using (var restarted = new HttpTransport(o, new HttpCommandStore(), "test")) Check("stop releases port/restart", restarted.Start(out _));
         }
-        private static void SourceBoundary()
+        private static void SourceBoundary(string[] args)
         {
-            string root = Directory.GetCurrentDirectory();
-            while (!Directory.Exists(Path.Combine(root, "MartinBridge", "Http")))
-            { var parent = Directory.GetParent(root); if (parent == null) { Check("source boundary directory", false); return; } root = parent.FullName; }
-            foreach (string file in Directory.GetFiles(Path.Combine(root, "MartinBridge", "Http"), "*.cs"))
+            // build.ps1 passes the absolute MartinBridge project source directory as args[0].
+            // Never infer the audited worktree from the caller's working directory.
+            if (args.Length == 0 || !Path.IsPathFullyQualified(args[0]) || !Directory.Exists(Path.Combine(args[0], "Http")))
+            { Check("source boundary directory (pass absolute MartinBridge source directory)", false); return; }
+            string root = args[0];
+            foreach (string file in Directory.GetFiles(Path.Combine(root, "Http"), "*.cs"))
             {
                 string code = File.ReadAllText(file);
                 Check("transport independent of Unity: " + Path.GetFileName(file), !code.Contains("using UnityEngine") && !code.Contains("using Companions") && !code.Contains("GetComponent<") && !code.Contains("Player.m_localPlayer"));
             }
-            string plugin = File.ReadAllText(Path.Combine(root, "MartinBridge", "MartinBridgePlugin.cs"));
-            string adapter = File.ReadAllText(Path.Combine(root, "MartinBridge", "MartinBridgePlugin.Http.cs"));
+            string plugin = File.ReadAllText(Path.Combine(root, "MartinBridgePlugin.cs"));
+            string adapter = File.ReadAllText(Path.Combine(root, "MartinBridgePlugin.Http.cs"));
             Check("F9 and HTTP share single guarded call", plugin.Split(new[] { "ai.SetFollowTarget(" }, StringSplitOptions.None).Length == 2 && adapter.Contains("StartFollowTest(pending.Id)"));
             Check("HTTP adapter dispatch bounded per tick", adapter.Contains("i < 4") && adapter.Contains("budget.Elapsed.TotalMilliseconds < 1"));
             Check("HTTP command mapping receives core abort and observation", plugin.Contains("OnCoreAbort") && plugin.Contains("ObserveHttp(v, st)"));

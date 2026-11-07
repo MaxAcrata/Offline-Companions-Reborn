@@ -17,6 +17,7 @@ namespace MartinBridge.Http
             public double Finished;
             public bool Terminal => Verdict != null;
         }
+        private const double TerminalTtlSeconds = 60;
         private readonly object _sync = new object();
         private readonly Queue<PendingCommand> _queue = new Queue<PendingCommand>();
         private readonly Dictionary<string, Record> _records = new Dictionary<string, Record>();
@@ -145,9 +146,18 @@ namespace MartinBridge.Http
         }
         private void Prune()
         {
+            double now = _clock();
+            PruneTerminal(_records, now);
+            // History eviction may have removed a record still protected by UUID dedup.
+            // Scan independently; active commands and unexpired UUIDs are never evicted.
+            PruneTerminal(_idem, now);
+        }
+        private static void PruneTerminal(Dictionary<string, Record> records, double now)
+        {
             var remove = new List<string>();
-            foreach (var pair in _records) if (pair.Value.Terminal && _clock() - pair.Value.Finished >= 60) remove.Add(pair.Key);
-            foreach (string id in remove) _records.Remove(id);
+            foreach (var pair in records)
+                if (pair.Value.Terminal && now - pair.Value.Finished >= TerminalTtlSeconds) remove.Add(pair.Key);
+            foreach (string id in remove) records.Remove(id);
         }
         private static string Serialize(Record r) => JsonCodec.Encode(JsonCodec.Map(
             "api_version", "1", "command_id", r.Id, "command", r.Command, "status", r.Status,

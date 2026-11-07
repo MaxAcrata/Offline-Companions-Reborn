@@ -35,7 +35,7 @@ namespace MartinBridge.Tests
 			ModeNameTests();
 			WiringScan(args);
 			ConstraintScan(args);
-            TransportTests.Run(Check);
+            TransportTests.Run(Check, args);
 
 			Console.WriteLine("============================================");
 			Console.WriteLine($"passed: {_passed}, failed: {_failures}");
