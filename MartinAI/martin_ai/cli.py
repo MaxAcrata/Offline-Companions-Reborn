@@ -7,6 +7,7 @@ import sys
 
 from .client import BridgeClient
 from .errors import MartinAIError
+from .text_commands import parse_text_command
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,23 +24,34 @@ def main(argv: list[str] | None = None) -> int:
     follow = commands.add_parser(
         "follow", help="New intention; completion never verifies Follow"
     )
-    follow.add_argument(
-        "--no-wait",
-        action="store_true",
-        help="Return acceptance record without polling",
+    text_command = commands.add_parser(
+        "text", help="Exact Russian MARTIN follow phrase; quote the complete phrase"
     )
-    follow.add_argument("--wait-seconds", type=float, default=15.0)
+    text_command.add_argument(
+        "phrase", help="One complete quoted Russian command phrase"
+    )
+    for command_parser in (follow, text_command):
+        command_parser.add_argument(
+            "--no-wait",
+            action="store_true",
+            help="Return acceptance record without polling",
+        )
+        command_parser.add_argument("--wait-seconds", type=float, default=15.0)
     args = parser.parse_args(argv)
     command_id = None
     try:
+        # Reject unknown text before client construction, token checks or any HTTP.
+        command = (
+            parse_text_command(args.phrase) if args.command == "text" else args.command
+        )
         client = BridgeClient(
             os.environ.get("MARTINBRIDGE_TOKEN", ""),
             port=args.port,
             timeout=args.timeout,
         )
-        if args.command == "health":
+        if command == "health":
             result = client.health()
-        elif args.command == "state":
+        elif command == "state":
             result = client.state()
         else:
             # Validate before POST so an argument error cannot start a command.

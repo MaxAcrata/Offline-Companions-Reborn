@@ -134,8 +134,18 @@ def test_real_lost_post_reply_is_deduplicated(token, server):
     assert stats.posts[0][2] == stats.posts[1][2]
 
 
-@pytest.mark.parametrize("command", ["health", "state", "follow"])
-def test_cli_subprocess_outside_project(token, server, tmp_path, command):
+@pytest.mark.parametrize(
+    "command,phrase",
+    [
+        ("health", None),
+        ("state", None),
+        ("follow", None),
+        ("text", "Мартин, за мной"),
+        ("text", "Мартин, следуй за мной"),
+        ("text", "Мартин, иди за мной"),
+    ],
+)
+def test_cli_subprocess_outside_project(token, server, tmp_path, command, phrase):
     port, stats = server
     module_root = Path(__file__).resolve().parents[1]
     env = os.environ | {
@@ -144,7 +154,8 @@ def test_cli_subprocess_outside_project(token, server, tmp_path, command):
         "HTTP_PROXY": "http://127.0.0.1:1",
     }
     result = subprocess.run(
-        [sys.executable, "-m", "martin_ai", "--port", str(port), command],
+        [sys.executable, "-m", "martin_ai", "--port", str(port), command]
+        + ([] if phrase is None else [phrase]),
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -156,7 +167,7 @@ def test_cli_subprocess_outside_project(token, server, tmp_path, command):
     assert token not in result.stdout
     payload = json.loads(result.stdout)
     assert payload["api_version"] == "1"
-    if command == "follow":
+    if command in {"follow", "text"}:
         assert (
             payload["status"] == "completed" and payload["execution_verified"] is False
         )
