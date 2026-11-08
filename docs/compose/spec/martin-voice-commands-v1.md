@@ -9,6 +9,46 @@ source: feature/martin-voice-commands-v1
 
 ## Report
 
+**What was built** — Four voice commands wired end to end: «Мартин, за мной» →
+`follow_player`, «Мартин, руби дерево» → `gather_wood`, «Мартин, добывай
+камень» → `gather_stone`, «Мартин, ремонтируй» → `repair_restock`. A new
+public facade `src/Companions/Companion/CompanionOrders.cs` (the only change
+under `src/`) runs the exact radial-menu bodies — `ToggleFollow` / `SetActionMode`
+— with SET semantics for work modes, so no NPC mechanic is reimplemented.
+MartinBridge accepts the four commands over its existing authenticated,
+loopback-only, main-thread-dispatched HTTP queue and observes work modes by
+reading `HC_ActionMode` back (`mode_confirmed` / `observation_window_expired`;
+`execution_verified` stays false). MartinAI maps nine exact normalized phrases
+to the four commands deterministically; unknown phrases fail before any HTTP.
+MartinVoice routes recognized STT output to MartinBridge on a worker thread and
+falls through to the existing LLM reply path otherwise. Recording, PTT, STT
+model, TTS and LLM code are untouched. Per-NPC addressing reuses
+MartinBinder/CommandGate, so only the bound MARTIN instance is touched.
+
+**Verification** — all freshly run from `D:\Projects\MartinBridge-Codex`:
+
+| Command | Result |
+|---|---|
+| `dotnet build src/Companions/Companions.csproj -c Release --no-restore -p:DeployDir= -p:OutputPath=…` | PASS (0 errors) |
+| `dotnet build MartinBridge/MartinBridge.csproj -c Release --no-restore` | PASS (0 errors) |
+| `dotnet run --project tests/Companions.CompanionOrders.Tests/…` | PASS 41/41 |
+| `dotnet run --project MartinBridge.Tests/… -- …/MartinBridge` | PASS 357/357 |
+| `pytest` in `MartinAI/` | PASS 211/211 |
+| `ruff check` + `ruff format --check` in `MartinAI/` | PASS |
+| `bandit -r martin_ai` | PASS |
+| `pytest -m "not hardware"` in `MartinVoice/` (PYTHONPATH=MartinAI) | PASS 227/227 (3 hardware deselected) |
+| `ruff check` + `ruff format --check` in `MartinVoice/` | PASS |
+| `bandit -r martin_voice` | PASS |
+
+Total 836 assertions across 4 suites. Independent review and a focused re-review
+of the fix area both confirm the delivered behaviour; one critical
+(cross-command observation teardown) and one major (supersede-before-validation)
+finding were fixed and pinned by bounded-region ordering checks.
+
+**Not yet done** — T7, the in-game check of the four commands and the
+Follow-after-Wood/Stone/Repair transition, requires running Valheim and is
+left unchecked. `completed` over HTTP is deliberately not proof of NPC work.
+
 ## [S1] Problem
 
 Игрок хочет управлять компаньоном MARTIN четырьмя голосовыми командами —
@@ -304,3 +344,22 @@ worktree `D:\Projects\MartinBridge-Codex`. Не трогать:
 - [ ] T7: Игровая проверка четырёх команд + переход Follow после Wood/Stone/Repair — acceptance: заполненный чек-лист по S2.3; HTTP `completed` не выдаётся за исполнение (covers: S2.3, S2.6)
 
 ## Journey log
+
+- **NuGet restore is broken on this machine** (`GetRestoreSettingsTask` →
+  `Value cannot be null. (Parameter 'path1')`) for every project in the repo.
+  All builds use `--no-restore` against a pre-existing `obj/` cache (copied
+  where needed). The prior `MinimalRecall` work hit the same wall — do not
+  spend time re-investigating; keep `--no-restore` and the obj caches.
+- **Two worktrees, one git repo.** `D:\Projects\Offline-Companions-Reborn`
+  (main checkout, `feature/ocrs-minimal-recall`) and
+  `D:\Projects\MartinBridge-Codex` (linked worktree) share one repository.
+  This feature lives on `feature/martin-voice-commands-v1` in the Codex
+  worktree, branched from `codex/martinai-stage-b2a` because that is where
+  MartinBridge HTTP and MartinAI live.
+- **Review lesson.** The first regression checks were bare string-presence
+  assertions and would have passed even with the bug reintroduced. Order
+  invariants need bounded-region `IndexOf` chains anchored to the owning
+  method — the re-review caught this and the checks were strengthened.
+- **`SetActionMode` is a toggle, voice is SET.** The radial menu turns a work
+  mode off when it is picked again; the voice orders are idempotent. This is
+  intentional and documented in S2.4 — do not "fix" the menu to match.
