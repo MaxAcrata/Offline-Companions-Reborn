@@ -121,7 +121,8 @@ gather_stone, repair_restock}` и `TickHttp`-диспетчера. Автори�
 - `gather_wood|gather_stone|repair_restock`: модель *set-and-observe-mode*.
   После `OrderWorkMode` фиксируется `invocation=called`, затем на тиках
   читается `HC_ActionMode` и `observation.current` отражает фактический режим
-  (`mode_1|mode_2|mode_15` или `mode_other`). Терминал наступает по
+  (`mode_1|mode_2|mode_15`, при ином значении — `mode_<n>`, без ключа —
+  `mode_unknown`). Терминал наступает по
   подтверждению режима (`mode_confirmed`) либо по истечении окна
   (`observation_window_expired`) / смене сессии / замене инстанса.
   `terminal.verdict` — только `not_confirmed|aborted|refused`; статус

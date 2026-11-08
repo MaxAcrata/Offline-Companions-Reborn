@@ -380,6 +380,15 @@ namespace MartinBridge
 				return "binding_unavailable";
 			}
 
+			// A follow command supersedes any live work-mode observation before the id is
+			// reassigned, so TickWorkMode can never write onto the follow record and the
+			// old work-mode record is always terminated.
+			if (_workModeActive)
+			{
+				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
+				_workModeActive = false;
+			}
+
 			_activeHttpId = httpId;
                 _pinnedTargetGo = player.gameObject;
 			_pinnedSetup = setup;
@@ -409,7 +418,7 @@ namespace MartinBridge
 			}
 			catch (Exception e)
 			{
-				_core.AbortActive("SetFollowTarget threw " + e.GetType().Name, out _); // logged via onAbort
+				_core.AbortActive("OrderFollow threw " + e.GetType().Name, out _); // logged via onAbort
 				Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
 			}
             return null;
@@ -429,17 +438,6 @@ namespace MartinBridge
 				case "gather_stone": mode = 2; break;
 				case "repair_restock": mode = 15; break;
 				default: return "invalid_command";
-			}
-
-			if (_workModeActive)
-			{
-				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
-				_workModeActive = false;
-			}
-
-			if (_core.Active != null)
-			{
-				_core.AbortActive("superseded by work-mode command", out _);
 			}
 
 			RefreshCacheIfDue(force: true);
@@ -473,6 +471,18 @@ namespace MartinBridge
 			if (nview != null && !nview.IsOwner())
 			{
 				nview.ClaimOwnership();
+			}
+
+			// Supersede only after every guard passed, so a refused command never destroys
+			// an in-flight observation of another command.
+			if (_workModeActive)
+			{
+				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
+				_workModeActive = false;
+			}
+			if (_core.Active != null)
+			{
+				_core.AbortActive("superseded by work-mode command", out _);
 			}
 
 			_activeHttpId = httpId;
@@ -544,6 +554,7 @@ namespace MartinBridge
 				return;
 			}
 
+			// Work-mode read-back shares the follow observation window (FollowConfirmWindowSeconds).
 			if (Time.unscaledTime - _workModeStart >= _followWindowS.Value)
 			{
 				_httpStore.Complete(_activeHttpId, "not_confirmed", "observation_window_expired");

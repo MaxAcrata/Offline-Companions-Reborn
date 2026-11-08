@@ -365,6 +365,17 @@ namespace MartinBridge.Tests
                 plugin.Split(new[] { "CompanionOrders.OrderFollow(" }, StringSplitOptions.None).Length == 2
                 && plugin.Split(new[] { "CompanionOrders.OrderWorkMode(" }, StringSplitOptions.None).Length == 2
                 && adapter.Contains("StartFollowTest(pending.Id)") && adapter.Contains("StartWorkModeCommand(pending.Id, pending.Command)"));
+            // Cross-teardown: neither command path may steal _activeHttpId while the other
+            // observation is live (review finding: record corruption + history leak).
+            Check("follow tears down live work-mode before taking the id",
+                plugin.Contains("A follow command supersedes any live work-mode observation")
+                && plugin.Contains("\"aborted\", \"superseded\"")
+                && plugin.IndexOf("A follow command supersedes any live work-mode observation", StringComparison.Ordinal)
+                    < plugin.IndexOf("CompanionOrders.OrderFollow(setup)", StringComparison.Ordinal));
+            Check("work-mode supersedes only after guards pass",
+                plugin.Contains("Supersede only after every guard passed")
+                && plugin.IndexOf("Supersede only after every guard passed", StringComparison.Ordinal)
+                    < plugin.IndexOf("CompanionOrders.OrderWorkMode(setup, mode)", StringComparison.Ordinal));
             Check("HTTP adapter dispatch bounded per tick", adapter.Contains("i < 4") && adapter.Contains("budget.Elapsed.TotalMilliseconds < 1"));
             Check("HTTP command mapping receives core abort and observation", plugin.Contains("OnCoreAbort") && plugin.Contains("ObserveHttp(v, st)"));
         }
