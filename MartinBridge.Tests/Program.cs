@@ -583,7 +583,7 @@ namespace MartinBridge.Tests
 			{
 				"_core.Probe(", "_core.TryStartCommand(", "_core.TickVerify(", "_core.UpdateSession(",
 				"_core.Reset(", "_core.Restore(", "GetFollowTarget(", "RefreshCacheIfDue(",
-				"FindByInstanceId(", "GetZdoId(", "SetFollowTarget(", "UniquenessFresh", "BuildGuard(",
+				"FindByInstanceId(", "GetZdoId(", "CompanionOrders.OrderFollow(", "CompanionOrders.OrderWorkMode(", "UniquenessFresh", "BuildGuard(",
 				"_verdictPolicy.ShouldForceScan(", "_verdictPolicy.OnStatus(", "v.WindowS"
 			};
 			foreach (string call in requiredCalls)

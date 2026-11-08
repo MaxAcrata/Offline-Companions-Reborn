@@ -18,6 +18,10 @@ namespace MartinBridge.Http
             public bool Terminal => Verdict != null;
         }
         private const double TerminalTtlSeconds = 60;
+        private static readonly HashSet<string> AllowedCommands = new HashSet<string>
+        {
+            "follow_player", "gather_wood", "gather_stone", "repair_restock"
+        };
         private readonly object _sync = new object();
         private readonly Queue<PendingCommand> _queue = new Queue<PendingCommand>();
         private readonly Dictionary<string, Record> _records = new Dictionary<string, Record>();
@@ -76,7 +80,7 @@ namespace MartinBridge.Http
                     if (previous.Command != command) return ApiReply.Error(409, "idempotency_conflict");
                     return new ApiReply(202, Serialize(previous));
                 }
-                if (command != "follow_player") return ApiReply.Error(400, "invalid_command");
+                if (!AllowedCommands.Contains(command)) return ApiReply.Error(400, "invalid_command");
                 if (_queue.Count >= _capacity || requestId != null && _idem.Count >= 128) return ApiReply.Error(503, "queue_full");
                 if (_records.Count >= 128)
                 {
@@ -88,7 +92,7 @@ namespace MartinBridge.Http
                 string id = _prefix + "-" + (++_sequence).ToString(CultureInfo.InvariantCulture);
                 // Stale publication cannot authorize a command arriving while the main thread is paused.
                 var stamp = new SessionStamp(_session.Epoch, _session.World, _session.Active && _snapshotKnown && _clock() - _published <= 2);
-                var pending = new PendingCommand(id, stamp, _clock());
+                var pending = new PendingCommand(id, command, stamp, _clock());
                 var record = new Record { Id = id, Command = command, Created = Now(), Updated = Now(), Pending = pending };
                 _records.Add(id, record); _queue.Enqueue(pending);
                 if (requestId != null) _idem.Add(requestId, record);

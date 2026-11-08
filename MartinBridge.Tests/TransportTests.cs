@@ -88,6 +88,16 @@ namespace MartinBridge.Tests
             Check("honest terminal semantics", result.Contains("\"status\":\"completed\"") && result.Contains("\"execution_verified\":false") && result.Contains("\"invocation\":\"called\"") && result.Contains("\"highest\":\"approach_observed\""));
             time = 61; Check("terminal TTL", store.Get(id).Code == 404);
             Check("expired UUID creates new request", Id(store.Enqueue("follow_player", request)) != id);
+            var commands = new HttpCommandStore(); commands.Publish(session, "{}");
+            foreach (string cmd in new[] { "follow_player", "gather_wood", "gather_stone", "repair_restock" })
+            {
+                var accepted = commands.Enqueue(cmd, null);
+                Check("command accepted: " + cmd, accepted.Code == 202 && accepted.Json.Contains("\"command\":\"" + cmd + "\""));
+                commands.TryTake(session, out PendingCommand taken);
+                Check("command routed with name: " + cmd, taken != null && taken.Command == cmd);
+            }
+            Check("unknown command rejected", commands.Enqueue("attack", null).Code == 400);
+            Check("legacy gather modes rejected", commands.Enqueue("gather_ore", null).Code == 400 && commands.Enqueue("restock", null).Code == 400);
             var queue = new HttpCommandStore(); queue.Publish(session, "{}");
             for (int i = 0; i < 16; i++) Check("bounded queue slot", queue.Enqueue("follow_player", null).Code == 202);
             Check("queue full 503", queue.Enqueue("follow_player", null).Code == 503);
@@ -351,7 +361,10 @@ namespace MartinBridge.Tests
             }
             string plugin = File.ReadAllText(Path.Combine(root, "MartinBridgePlugin.cs"));
             string adapter = File.ReadAllText(Path.Combine(root, "MartinBridgePlugin.Http.cs"));
-            Check("F9 and HTTP share single guarded call", plugin.Split(new[] { "ai.SetFollowTarget(" }, StringSplitOptions.None).Length == 2 && adapter.Contains("StartFollowTest(pending.Id)"));
+            Check("F9 and HTTP share single guarded call",
+                plugin.Split(new[] { "CompanionOrders.OrderFollow(" }, StringSplitOptions.None).Length == 2
+                && plugin.Split(new[] { "CompanionOrders.OrderWorkMode(" }, StringSplitOptions.None).Length == 2
+                && adapter.Contains("StartFollowTest(pending.Id)") && adapter.Contains("StartWorkModeCommand(pending.Id, pending.Command)"));
             Check("HTTP adapter dispatch bounded per tick", adapter.Contains("i < 4") && adapter.Contains("budget.Elapsed.TotalMilliseconds < 1"));
             Check("HTTP command mapping receives core abort and observation", plugin.Contains("OnCoreAbort") && plugin.Contains("ObserveHttp(v, st)"));
         }

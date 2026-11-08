@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using BepInEx;
 using BepInEx.Configuration;
 using Companions;
@@ -9,7 +10,8 @@ namespace MartinBridge
 {
 	/// <summary>
 	/// Stage A-0 experimental bridge to OCRS. Constraints honored:
-	/// - only public APIs + ZDO reads (no reflection, no ZDO writes, no HTTP, no Harmony patches);
+	/// - only public APIs + ZDO reads (no reflection, no direct ZDO writes, no Harmony patches);
+	///   mode writes go through the OCRS CompanionOrders facade (the radial-menu bodies);
 	/// - every game-object access happens inside Update() = Unity main thread;
 	/// - main decisions live in BridgeCore (pure, unit-tested); this class is the Unity shell;
 	/// - GetFollowTarget() is only a local read-back of the target we set — follow execution
@@ -52,6 +54,12 @@ namespace MartinBridge
 		private Vector3 _playerStartPos;
 		private float _followStart;
 		private FollowStatus _lastLoggedStatus = FollowStatus.FollowTargetSet;
+
+		// Work-mode command (gather_wood / gather_stone / repair_restock) observation.
+		private bool _workModeActive;
+		private int _workModeExpected = -1;
+		private CompanionSetup _workModeSetup;
+		private float _workModeStart;
 
 		private void Awake()
 		{
@@ -159,6 +167,10 @@ namespace MartinBridge
 				{
 					TickFollowTest();
 				}
+				if (_workModeActive)
+				{
+					TickWorkMode();
+				}
 
 				_errCount = 0;
 			}
@@ -236,6 +248,11 @@ namespace MartinBridge
             }
             if ((ev != SessionEvent.None || playerBoundary) && _httpStore != null)
             {
+                if (_workModeActive)
+                {
+                    _workModeActive = false;
+                    _activeHttpId = null;
+                }
                 // Never attach an old-world cache to a newly published session stamp.
                 StateProbe.ClearCache();
                 PublishHttpUnavailable();
@@ -374,12 +391,13 @@ namespace MartinBridge
 
 			try
 			{
-				ai.SetFollowTarget(player.gameObject);
+				CompanionOrders.OrderFollow(setup);
                     _httpStore?.Called(httpId);
 
-				// Deviation note: the in-game Direct* path also runs MHR_Owner.TakeControl /
-				// CancelExistingActions (internal). GetFollowTarget() read-back is only a LOCAL
-				// fact that the target was set — NOT proof of AI follow execution (R3-1).
+				// The facade runs the radial-menu ToggleFollow body (SetFollow,
+				// FollowSetByPlayer, conditional job cancel, ApplyFollowMode) — not a bare
+				// SetFollowTarget. GetFollowTarget() read-back is still only a LOCAL fact; follow
+				// execution is never declared proven.
 				Logger.LogInfo($"command follow_player #{outcome.CommandId} CALLED (id={_core.BoundId}, "
 					+ $"npc#{req.NpcInstanceId}/{req.NpcZdoId}) — fact of call only. "
 					+ "GetFollowTarget() will only confirm the locally set target; follow execution "
@@ -395,6 +413,143 @@ namespace MartinBridge
 				Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
 			}
             return null;
+		}
+
+		/// <summary>
+		/// Work-mode command path: the same guards as follow, then CompanionOrders.OrderWorkMode
+		/// (radial SetActionMode body, SET semantics). Returns a refusal reason or null when the
+		/// call was made (invocation=called only — never proof of work).
+		/// </summary>
+		private string StartWorkModeCommand(string httpId, string command)
+		{
+			int mode;
+			switch (command)
+			{
+				case "gather_wood": mode = 1; break;
+				case "gather_stone": mode = 2; break;
+				case "repair_restock": mode = 15; break;
+				default: return "invalid_command";
+			}
+
+			if (_workModeActive)
+			{
+				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
+				_workModeActive = false;
+			}
+
+			if (_core.Active != null)
+			{
+				_core.AbortActive("superseded by work-mode command", out _);
+			}
+
+			RefreshCacheIfDue(force: true);
+			List<Candidate> candidates = StateProbe.CachedCandidates();
+			BindResult fresh = _core.Probe(candidates, _expectedName.Value, LocalOwnerId());
+
+			Player player = Player.m_localPlayer;
+			bool playerAlive = player != null && !player.IsDead();
+			if (!CommandGate.AllowCommand(fresh, playerAlive, _core.InSession, out string why))
+			{
+				Logger.LogWarning("HTTP command " + command + " refused by game guards");
+				return !_core.InSession ? "session_unavailable" : !playerAlive ? "player_unavailable" : fresh.State == BindState.Bound ? "binding_unavailable" : BindingCode(fresh.State);
+			}
+
+			List<CompanionSetup> inst = StateProbe.FindByIdInCache(_core.BoundId);
+			if (inst.Count != 1)
+			{
+				Logger.LogWarning("HTTP command " + command + " refused: bound instance count=" + inst.Count);
+				return "binding_unavailable";
+			}
+
+			CompanionSetup setup = inst[0];
+			if (!StateProbe.ValidateForCommand(setup, LocalOwnerId(), out string problem))
+			{
+				Logger.LogWarning("HTTP command " + command + " refused: " + problem);
+				return "binding_unavailable";
+			}
+
+			// Same ownership step the radial menu runs (EnsureOwnership) before any mode write.
+			ZNetView nview = setup.GetComponent<ZNetView>();
+			if (nview != null && !nview.IsOwner())
+			{
+				nview.ClaimOwnership();
+			}
+
+			_activeHttpId = httpId;
+			_workModeSetup = setup;
+			_workModeExpected = mode;
+			_workModeStart = Time.unscaledTime;
+			_workModeActive = true;
+
+			try
+			{
+				CompanionOrders.OrderWorkMode(setup, mode);
+				_httpStore?.Called(httpId);
+				Logger.LogInfo($"command {command} CALLED (id={_core.BoundId}, mode={mode}) — fact of call only; "
+					+ "mode read-back is an observed ZDO fact, not proof of NPC work.");
+			}
+			catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
+			{
+				_workModeActive = false;
+				throw;
+			}
+			catch (Exception e)
+			{
+				_workModeActive = false;
+				Logger.LogError("command " + command + " FAILED on call: " + e.GetType().Name + ": " + e.Message);
+				return "internal_error";
+			}
+
+			TickWorkMode();
+			return null;
+		}
+
+		/// <summary>
+		/// Reads HC_ActionMode back from the pinned instance. Confirms the mode was set
+		/// (terminal reason mode_confirmed) or times out (observation_window_expired).
+		/// verdict is always not_confirmed: a set mode is not proof of NPC work.
+		/// </summary>
+		private void TickWorkMode()
+		{
+			if (!_workModeActive || _httpStore == null) return;
+
+			CompanionSetup setup = StateProbe.FindByInstanceId(_workModeSetup != null ? _workModeSetup.GetInstanceID() : 0);
+			if (setup == null || setup != _workModeSetup)
+			{
+				_httpStore.Complete(_activeHttpId, "aborted", "npc_instance_replaced");
+				_workModeActive = false;
+				_activeHttpId = null;
+				return;
+			}
+
+			ZNetView nview = setup.GetComponent<ZNetView>();
+			ZDO zdo = nview != null ? nview.GetZDO() : null;
+			if (zdo == null)
+			{
+				_httpStore.Complete(_activeHttpId, "aborted", "npc_instance_replaced");
+				_workModeActive = false;
+				_activeHttpId = null;
+				return;
+			}
+
+			int mode = zdo.GetInt("HC_ActionMode".GetStableHashCode(), StateProbe.ModeUnknown);
+			string observation = mode == StateProbe.ModeUnknown ? "mode_unknown" : "mode_" + mode.ToString(CultureInfo.InvariantCulture);
+			_httpStore.Observe(_activeHttpId, observation, observation, null);
+
+			if (mode == _workModeExpected)
+			{
+				_httpStore.Complete(_activeHttpId, "not_confirmed", "mode_confirmed");
+				_workModeActive = false;
+				_activeHttpId = null;
+				return;
+			}
+
+			if (Time.unscaledTime - _workModeStart >= _followWindowS.Value)
+			{
+				_httpStore.Complete(_activeHttpId, "not_confirmed", "observation_window_expired");
+				_workModeActive = false;
+				_activeHttpId = null;
+			}
 		}
 
 		private void TickFollowTest()

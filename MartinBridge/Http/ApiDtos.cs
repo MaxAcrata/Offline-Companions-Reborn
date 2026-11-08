@@ -39,9 +39,10 @@ namespace MartinBridge.Http
     public sealed class PendingCommand
     {
         public readonly string Id;
+        public readonly string Command;
         public readonly SessionStamp Session;
         public readonly double Enqueued;
-        public PendingCommand(string id, SessionStamp session, double enqueued) { Id = id; Session = session; Enqueued = enqueued; }
+        public PendingCommand(string id, string command, SessionStamp session, double enqueued) { Id = id; Command = command; Session = session; Enqueued = enqueued; }
     }
     public sealed class ApiReply
     {
