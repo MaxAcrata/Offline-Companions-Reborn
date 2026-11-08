@@ -187,6 +187,98 @@ worker-потоке, чтобы не блокировать STT/PTT (патте�
 MinimalRecall / NativeRecallActions **не переносятся и не используются**.
 `.ai-workflow` не изменяется.
 
+### [S2.10] Инструкция запуска Windows
+
+**Карта фраза → команда → метод OCRS**
+
+| Голосовая фраза | HTTP-команда | Метод OCRS |
+|---|---|---|
+| «Мартин, за мной» | `follow_player` | `CompanionOrders.OrderFollow` → тело `ToggleFollow` |
+| «Мартин, следуй за мной» | `follow_player` | то же |
+| «Мартин, иди за мной» | `follow_player` | то же |
+| «Мартин, руби дерево» / «руби деревья» | `gather_wood` | `CompanionOrders.OrderWorkMode(npc, 1)` → тело `SetActionMode(1)` |
+| «Мартин, добывай камень» / «добывай камни» | `gather_stone` | `CompanionOrders.OrderWorkMode(npc, 2)` → тело `SetActionMode(2)` |
+| «Мартин, ремонтируй» / «ремонтируй и пополняй» | `repair_restock` | `CompanionOrders.OrderWorkMode(npc, 15)` → тело `SetActionMode(15)` |
+
+Неизвестная фраза не создаёт игровую команду (лог `command-dispatch: not a game
+command`), при включённом `reply_enabled` уходит в существующий LLM-путь.
+
+**Подготовка (один раз).**
+
+1. Собрать `Companions.dll` (с `CompanionOrders`) и `MartinBridge.dll`:
+
+```powershell
+Set-Location 'D:\Projects\MartinBridge-Codex'
+dotnet build src\Companions\Companions.csproj -c Release --no-restore --nologo `
+  -p:DeployDir= -p:OutputPath=D:/Projects/MartinBridge-Codex/src/Companions/bin/Release/net472/
+dotnet build MartinBridge\MartinBridge.csproj -c Release --no-restore --nologo
+```
+
+2. Скопировать **обе** DLL вручную в профиль r2modman (deploy автоматически
+   отключён; замена DLL — только по явному решению пользователя):
+   `...\r2modmanPlus-local\Valheim\profiles\<профиль>\BepInEx\plugins\OfflineCompanionsReborn\`
+
+3. Сгенерировать секрет и включить HTTP в конфиге моста
+   (`BepInEx\config\Martin.Bridge.cfg`, раздел `[Http]`):
+
+```powershell
+$secret = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Max 256) })
+Write-Host "HttpToken=$secret   (64 hex; сохранить в cfg и в переменную окружения)"
+```
+
+`HttpEnabled = true`, `HttpToken = <secret>`, `HttpHost = 127.0.0.1`,
+`HttpPort = 8765`. Файл конфига не коммитить.
+
+4. Положить токен в переменную окружения текущего пользователя:
+
+```powershell
+[Environment]::SetEnvironmentVariable('MARTINBRIDGE_TOKEN', $secret, 'User')
+```
+
+**Текстовая проверка (без голоса).**
+
+```powershell
+Set-Location 'D:\Projects\MartinBridge-Codex\MartinAI'
+py -3.12 -m martin_ai text "Мартин, за мной"
+py -3.12 -m martin_ai text "Мартин, руби дерево"
+py -3.12 -m martin_ai text "Мартин, добывай камень"
+py -3.12 -m martin_ai text "Мартин, ремонтируй"
+py -3.12 -m martin_ai wood          # прямые подкоманды: wood/stone/repair/follow
+py -3.12 -m martin_ai text "Мартин, телепортируйся"   # exit 1, команды нет
+```
+
+`completed` в ответе — **не** доказательство исполнения NPC;
+`execution_verified` всегда `false`.
+
+**Голосовая проверка.**
+
+1. Включить команды в `MartinVoice\config.json`:
+
+```json
+{
+  "command_enabled": true,
+  "command_bridge_port": 8765,
+  "command_bridge_token_env": "MARTINBRIDGE_TOKEN"
+}
+```
+
+2. `martin_ai` должен быть импортируем (иначе команды отключатся с
+   предупреждением в логе):
+
+```powershell
+$env:PYTHONPATH = 'D:\Projects\MartinBridge-Codex\MartinAI'
+Set-Location 'D:\Projects\Offline-Companions-Reborn\MartinVoice'
+.\.venv\Scripts\python.exe -m martin_voice
+```
+
+3. Зажать PTT (`Ctrl` слева), произнести фразу, отпустить. В консоли:
+   `[STT] ...` → `[CMD] gather_wood: status=... invocation=called ...`.
+4. Завершение — Ctrl+C; WAV дозаписывается, worker'ы останавливаются.
+
+**Ветки и базы.** `feature/martin-voice-commands-v1` (база `be771e1`) в
+worktree `D:\Projects\MartinBridge-Codex`. Не трогать:
+`feature/ocrs-minimal-recall`, ветки P0, `.ai-workflow`.
+
 ## [S3] Out of Scope
 
 - Emergency Recall P0, Work Fence, ThreatResponse, Container Claim Registry.
@@ -204,10 +296,10 @@ MinimalRecall / NativeRecallActions **не переносятся и не исп
 
 - [x] T1: `CompanionOrders.OrderFollow/OrderWorkMode` в OCRS — acceptance: новый файл собирается в `Companions.dll` (0 ошибок), тела повторяют `ToggleFollow`/`SetActionMode` с SET-семантикой, существующие файлы `src/` не изменены (covers: S2.2, S2.3, S2.4)
 - [x] T2: Unit-тесты фасада (harness в духе `Companions.MinimalRecall.Tests`) — acceptance: проверены порядок операций, SET-no-op, гашение Repair при Follow, сосуществование Follow+Wood/Stone (covers: S2.2, S2.3, S2.4) (depends: T1)
-- [ ] T3: MartinBridge — whitelist 4 команд + диспетчер + work-mode observation — acceptance: `dotnet build` 0 ошибок; `MartinBridge.Tests` PASS; `follow_player` зовёт `OrderFollow`, три work-команды зовут `OrderWorkMode`; `execution_verified=false` во всех путях (covers: S2.6) (depends: T1)
-- [ ] T4: MartinAI — словарь 4 команд + обобщение `BridgeClient`/CLI — acceptance: `pytest` PASS (все старые + новые фразы), неизвестная фраза не создаёт HTTP, `ruff`/`bandit` PASS (covers: S2.7) (depends: T3)
-- [ ] T5: MartinVoice — командный путь STT→MartinAI→MartinBridge — acceptance: `pytest` PASS, запись/PTT/STT не изменены, новые ключи конфига, unknown-фраза не даёт игровой команды (covers: S2.8) (depends: T4)
-- [ ] T6: Инструкция запуска Windows + карта фраза→метод — acceptance: воспроизводимые команды для всех четырёх команд, указаны токен/порт/ветки (covers: S2.1, S2.8)
+- [x] T3: MartinBridge — whitelist 4 команд + диспетчер + work-mode observation — acceptance: `dotnet build` 0 ошибок; `MartinBridge.Tests` PASS; `follow_player` зовёт `OrderFollow`, три work-команды зовут `OrderWorkMode`; `execution_verified=false` во всех путях (covers: S2.6) (depends: T1)
+- [x] T4: MartinAI — словарь 4 команд + обобщение `BridgeClient`/CLI — acceptance: `pytest` PASS (все старые + новые фразы), неизвестная фраза не создаёт HTTP, `ruff`/`bandit` PASS (covers: S2.7) (depends: T3)
+- [x] T5: MartinVoice — командный путь STT→MartinAI→MartinBridge — acceptance: `pytest` PASS, запись/PTT/STT не изменены, новые ключи конфига, unknown-фраза не даёт игровой команды (covers: S2.8) (depends: T4)
+- [x] T6: Инструкция запуска Windows + карта фраза→метод — acceptance: воспроизводимые команды для всех четырёх команд, указаны токен/порт/ветки (covers: S2.1, S2.8)
 - [ ] T7: Игровая проверка четырёх команд + переход Follow после Wood/Stone/Repair — acceptance: заполненный чек-лист по S2.3; HTTP `completed` не выдаётся за исполнение (covers: S2.3, S2.6)
 
 ## Journey log
