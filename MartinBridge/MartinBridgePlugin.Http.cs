@@ -144,6 +144,7 @@ namespace MartinBridge
                 : head.Contains("reset") ? "binding_reset" : head.Contains("instance") || head.Contains("companion") ? "npc_instance_replaced" : "internal_error";
             Logger.LogWarning(_activeHttpId == null ? "follow " + detail : "HTTP command " + _activeHttpId + " aborted: " + reason);
             _httpStore?.Complete(_activeHttpId, "aborted", reason); _activeHttpId = null;
+            _workModeActive = false;
         }
         private void ObserveHttp(FollowVerifier verifier, FollowStatus status)
         {
