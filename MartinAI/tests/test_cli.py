@@ -27,7 +27,7 @@ def test_read_commands(fake, capsys, health, command):
 
 def test_follow_waits_without_claiming_execution(fake, capsys, record):
     _, client = fake
-    client.follow.return_value = record
+    client.command.return_value = record
     final = record | {"status": "completed", "terminal": {"verdict": "not_confirmed"}}
     client.wait_for_command.return_value = final
     assert main(["follow"]) == 0
@@ -38,7 +38,7 @@ def test_follow_waits_without_claiming_execution(fake, capsys, record):
 
 def test_follow_no_wait(fake, capsys, record):
     _, client = fake
-    client.follow.return_value = record
+    client.command.return_value = record
     assert main(["follow", "--no-wait"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "queued"
     client.wait_for_command.assert_not_called()
@@ -47,7 +47,7 @@ def test_follow_no_wait(fake, capsys, record):
 @pytest.mark.parametrize("status", ["refused", "aborted"])
 def test_refusal_exit_code(fake, capsys, record, status):
     _, client = fake
-    client.follow.return_value = record | {"status": status}
+    client.command.return_value = record | {"status": status}
     assert main(["follow"]) == 3
     assert json.loads(capsys.readouterr().out)["status"] == status
     client.wait_for_command.assert_not_called()
@@ -57,7 +57,7 @@ def test_refusal_exit_code(fake, capsys, record, status):
 def test_invalid_wait_never_sends(fake, capsys, wait):
     _, client = fake
     assert main(["follow", "--wait-seconds", wait]) == 1
-    client.follow.assert_not_called()
+    client.command.assert_not_called()
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "invalid_wait"
 
 
@@ -72,13 +72,13 @@ def test_cli_safe_auth_error(fake, token, capsys):
 
 def test_cli_history_missing_never_creates_second_intention(fake, capsys, record):
     _, client = fake
-    client.follow.return_value = record
+    client.command.return_value = record
     client.wait_for_command.side_effect = CommandNotFound()
     assert main(["follow"]) == 1
     error = json.loads(capsys.readouterr().err)["error"]
     assert error["code"] == "history_unavailable"
     assert error["command_id"] == record["command_id"]
-    client.follow.assert_called_once()
+    client.command.assert_called_once()
 
 
 def test_missing_environment_token(monkeypatch, capsys):

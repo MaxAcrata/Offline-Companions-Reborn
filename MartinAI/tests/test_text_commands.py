@@ -12,6 +12,23 @@ from martin_ai.text_commands import parse_text_command
 
 PHRASES = ["Мартин, за мной", "Мартин, следуй за мной", "Мартин, иди за мной"]
 
+COMMAND_PHRASES = [
+    ("Мартин, за мной", "follow_player"),
+    ("Мартин, следуй за мной", "follow_player"),
+    ("Мартин, иди за мной", "follow_player"),
+    ("Мартин, руби дерево", "gather_wood"),
+    ("Мартин, руби деревья", "gather_wood"),
+    ("Мартин, добывай камень", "gather_stone"),
+    ("Мартин, добывай камни", "gather_stone"),
+    ("Мартин, ремонтируй", "repair_restock"),
+    ("Мартин, ремонтируй и пополняй", "repair_restock"),
+]
+
+
+@pytest.mark.parametrize("phrase,command", COMMAND_PHRASES)
+def test_four_commands_phrase_map(phrase, command):
+    assert parse_text_command(phrase) == command
+
 
 @pytest.mark.parametrize("phrase", PHRASES)
 def test_supported_phrases(phrase):
@@ -155,6 +172,53 @@ def test_text_uses_existing_http_client_and_preserves_result(
         "/v1/commands/" + record["command_id"],
     )
     assert len(wire.requests("GET")) == 3
+
+
+@pytest.mark.parametrize(
+    "phrase,command",
+    [
+        ("Мартин, руби дерево", "gather_wood"),
+        ("Мартин, добывай камень", "gather_stone"),
+        ("Мартин, ремонтируй", "repair_restock"),
+    ],
+)
+def test_work_mode_phrase_posts_command_name(
+    token, monkeypatch, capsys, wire, health, record, phrase, command
+):
+    monkeypatch.setenv("MARTINBRIDGE_TOKEN", token)
+    final = final_record(record) | {"command": command}
+    wire.add(health)
+    wire.add(health)
+    wire.add(record | {"command": command}, status=202)
+    wire.add(final)
+    assert main(["text", phrase, "--no-wait"]) == 0
+    posts = wire.requests("POST")
+    assert len(posts) == 1
+    body = json.loads(posts[0].kwargs["body"])
+    assert body["command"] == command
+
+
+@pytest.mark.parametrize(
+    "subcommand,command",
+    [
+        ("wood", "gather_wood"),
+        ("stone", "gather_stone"),
+        ("repair", "repair_restock"),
+        ("follow", "follow_player"),
+    ],
+)
+def test_direct_subcommands_post_command_name(
+    token, monkeypatch, capsys, wire, health, record, subcommand, command
+):
+    monkeypatch.setenv("MARTINBRIDGE_TOKEN", token)
+    wire.add(health)
+    wire.add(health)
+    wire.add(record | {"command": command}, status=202)
+    assert main([subcommand, "--no-wait"]) == 0
+    posts = wire.requests("POST")
+    assert len(posts) == 1
+    body = json.loads(posts[0].kwargs["body"])
+    assert body["command"] == command
 
 
 def test_text_no_wait_returns_exact_acceptance(

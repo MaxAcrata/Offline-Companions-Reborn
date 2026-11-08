@@ -26,6 +26,7 @@ RETRY_WINDOW_SECONDS = 10.0  # Conservative: strictly less than the server's 60s
 MAX_RESPONSE_BYTES = 1024 * 1024
 _COMMAND_ID = re.compile(r"[a-z0-9-]{1,128}")
 _TERMINAL = {"completed", "refused", "aborted"}
+_COMMANDS = {"follow_player", "gather_wood", "gather_stone", "repair_restock"}
 _HTTP_CODES = {
     "queue_full",
     "history_full",
@@ -73,6 +74,7 @@ class FollowRequest:
     _client: "BridgeClient" = field(repr=False)
     _session: tuple[int, str] = field(repr=False)
     _created: float = field(repr=False)
+    _command: str = field(default="follow_player", repr=False)
     _uuid: uuid.UUID = field(default_factory=uuid.uuid4, repr=False)
     _receipt: JsonObject | None = field(default=None, repr=False)
 
@@ -209,7 +211,7 @@ class BridgeClient:
             not isinstance(command_id, str)
             or _COMMAND_ID.fullmatch(command_id) is None
             or (expected_id is not None and command_id != expected_id)
-            or result.get("command") != "follow_player"
+            or result.get("command") not in _COMMANDS
             or not isinstance(status, str)
             or status not in {"queued", "observing", *_TERMINAL}
             or result.get("invocation") not in ("called", "not_called")
@@ -285,7 +287,7 @@ class BridgeClient:
                         "POST",
                         "/v1/commands",
                         body={
-                            "command": "follow_player",
+                            "command": request._command,
                             "client_request_id": request.client_request_id,
                         },
                         timeout=min(self.timeout, self._remaining(request)),
@@ -308,6 +310,22 @@ class BridgeClient:
 
     def follow(self) -> JsonObject:
         return self.submit_follow(self.new_follow())
+
+    def new_command(self, command: str) -> FollowRequest:
+        if command not in _COMMANDS:
+            raise MartinAIError("invalid_command", "Unknown command name.")
+        health = self.health()
+        session = self._session(health)
+        if session is None:
+            raise MartinAIError(
+                "no_game_session", "No active game session; no POST sent."
+            )
+        if health["transport"] != "ready":
+            raise ServerUnavailable()
+        return FollowRequest(self, session, time.monotonic(), command)
+
+    def command(self, command: str) -> JsonObject:
+        return self.submit_follow(self.new_command(command))
 
     def wait_for_command(
         self, command_id: str, *, timeout: float = 15.0, poll_interval: float = 0.25
