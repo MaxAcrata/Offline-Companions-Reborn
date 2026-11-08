@@ -1,0 +1,213 @@
+---
+feature: martin-voice-commands-v1
+status: in-progress
+updated: 2026-11-08
+source: feature/martin-voice-commands-v1
+---
+
+# Martin Voice Commands V1
+
+## Report
+
+## [S1] Problem
+
+Игрок хочет управлять компаньоном MARTIN четырьмя голосовыми командами —
+«Мартин, за мной», «Мартин, руби дерево», «Мартин, добывай камень»,
+«Мартин, ремонтируй» — через уже работающий голосовой контур MartinVoice
+(PTT → STT) и уже работающий мост MartinBridge. Сейчас эта цепочка
+разорвана: MartinAI знает только `follow_player`, MartinBridge HTTP принимает
+только `follow_player`, MartinVoice не подключён к MartinAI/MartinBridge, а
+штатные обработчики кругового меню OCRS (`ToggleFollow`, `SetActionMode`)
+недоступны из других сборок (`internal`/`private`, `InternalsVisibleTo` нет).
+Текущий MartinBridge вызывает только `CompanionAI.SetFollowTarget`, что не
+является штатной командой Follow.
+
+## [S2] Design
+
+### [S2.1] Карта вызовов: голосовая фраза → MartinAI → MartinBridge → OCRS
+
+| Фраза | MartinAI (нормализация) | HTTP-команда | OCRS-обработчик (штатный) | Режим |
+|---|---|---|---|---|
+| «Мартин, за мной» (+2 синонима) | `follow_player` | `follow_player` | `ToggleFollow()` тело, без тумблера | `HC_ActionMode=0` |
+| «Мартин, руби дерево» | `gather_wood` | `gather_wood` | `SetActionMode(1)` тело, SET-семантика | `HC_ActionMode=1` |
+| «Мартин, добывай камень» | `gather_stone` | `gather_stone` | `SetActionMode(2)` тело, SET-семантика | `HC_ActionMode=2` |
+| «Мартин, ремонтируй» | `repair_restock` | `repair_restock` | `SetActionMode(15)` тело, SET-семантика | `HC_ActionMode=15` |
+
+Эталоны обработчиков: `src/Companions/UI/CompanionRadialMenu.cs`
+`ToggleFollow()` :1733 и `SetActionMode(int)` :1752; диспетчер
+`ExecuteSelectedAction()` :1453 (case 0/1/2/15). `DoRepairBuildings()` :1874 —
+мёртвый код, не использовать. `ModeRestock=16` — легаси, при загрузке
+мигрируется в 15 (`CompanionSetup.cs:1350`).
+
+### [S2.2] Публичный фасад OCRS `CompanionOrders` (решение пользователя)
+
+Новый файл `src/Companions/Companion/CompanionOrders.cs` — единственный
+изменяемый файл OCRS. Существующие файлы `src/` не правятся. Фасад изнутри
+сборки зовёт существующие `internal`-методы и повторяет тела
+`ToggleFollow`/`SetActionMode` с сохранением порядка операций.
+
+```csharp
+namespace Companions
+{
+    public static class CompanionOrders
+    {
+        // Тело ToggleFollow при включённом Follow (не тумблер):
+        // SetFollow(true) → MHR_JobRules.FollowSetByPlayer →
+        //   если HasJob && !KeepsFollow(mode) → ApplyWorkMode(0) →
+        //   иначе ApplyFollowMode(текущий mode)
+        public static void OrderFollow(CompanionSetup npc);
+
+        // Тело SetActionMode с SET-семантикой (не тумблер):
+        //   если текущий mode == целевой — no-op;
+        //   иначе ZDO HC_ActionMode=mode → MHR_JobRules.OnJobSet →
+        //   Notify* по всем контроллерам → ApplyFollowMode(mode)
+        public static void OrderWorkMode(CompanionSetup npc, int mode);
+    }
+}
+```
+
+Ограничения фасада (те же, что у `MinimalRecall.Recall`): только главный поток
+Unity, только обычный Update после загрузки; вызывающий передаёт конкретный
+экземпляр NPC; фасад не вводит очередь/epoch/фоновые операции — это
+ответственность MartinBridge. Возвращает `void`; факт вызова ≠ исполнение.
+
+Порядок операций обязан совпадать с меню, включая фейн-аут
+`NotifyActionModeChanged()` по Harvest/Smelt/Farm/Fish/Cook/Hunt/Upkeep
+(`CompanionRadialMenu.cs:1761-1768`) — иначе контроллеры не заметят смену
+режима.
+
+### [S2.3] Семантика Follow при активной работе (фактическое поведение OCRS, сохраняется)
+
+- Wood (1) / Stone (2) входят в `MHR_JobRules.KeepsFollow` (`MHR_ToolKeeper.cs:960`):
+  Follow **сосуществует** с рубкой/добычей. Мартин работает над целями рядом
+  с игроком; при отходе игрока > `HarvestFollowRange+15` м (≈35 м) работа
+  прерывается сама (`HarvestController.cs:773`).
+- Repair (15) **не** входит: Follow **гасит** Repair через `OrderWorkMode(0)` →
+  `UpkeepController.NotifyActionModeChanged()` → `Stop()`.
+- Зеркально: назначение Repair гасит Follow (`OnJobSet` пишет
+  `HC_FollowPausedByJob`); возврат к mode 0 восстанавливает Follow.
+- Никаких новых механик NPC: всё это уже есть в OCRS.
+
+### [S2.4] SET-семантика рабочих режимов (решение пользователя)
+
+Голосовой императив «руби дерево» = начать/продолжить рубку. Повтор команды
+в том же режиме — no-op (работа не прерывается). Меню-тумблер
+(`SetActionMode`: повторный выбор выключает режим) **не изменяется** —
+расхождение осознанное и документируется. `OrderWorkMode` при
+`текущий == целевой` ничего не делает.
+
+### [S2.5] Адресность: только NPC MARTIN
+
+Используется существующий `MartinBinder` (sticky `HC_CompanionId`, имя —
+только для начального выбора, никогда для перепривязки) + `CommandGate`
+(свежий `Bound`, живой локальный игрок, стабильная сессия) + `StateProbe`
+(кэш инстансов, проверка владельца/уникальности). Другие компаньоны не
+затрагиваются. Фасад получает уже разрешённый экземпляр и не ищет NPC сам.
+
+### [S2.6] MartinBridge: четыре HTTP-команды
+
+Расширение `HttpCommandStore` whitelist `{follow_player, gather_wood,
+gather_stone, repair_restock}` и `TickHttp`-диспетчера. Авторизация (Bearer
+64-hex, constant-time), bounded queue (16), main-thread dispatch (≤4/кадр,
+1 мс бюджет), session guards (epoch/world/queue TTL 2 с), UUID-идемпотентность
+(128/60 с), `execution_verified=false` — **сохраняются без изменений**.
+
+Жизненный цикл команд **обобщается** (FollowVerifier — follow-специфичен):
+
+- `follow_player`: сохраняет текущую модель наблюдения (`FollowVerifier`,
+  `observation` с уровнями `follow_target_set|movement_observed|
+  approach_observed|indeterminate`, терминал `not_confirmed|aborted|refused`).
+  Вызов меняется с `SetFollowTarget` на `CompanionOrders.OrderFollow`.
+- `gather_wood|gather_stone|repair_restock`: модель *set-and-observe-mode*.
+  После `OrderWorkMode` фиксируется `invocation=called`, затем на тиках
+  читается `HC_ActionMode` и `observation.current` отражает фактический режим
+  (`mode_1|mode_2|mode_15` или `mode_other`). Терминал наступает по
+  подтверждению режима (`mode_confirmed`) либо по истечении окна
+  (`observation_window_expired`) / смене сессии / замене инстанса.
+  `terminal.verdict` — только `not_confirmed|aborted|refused`; статус
+  `succeeded` и `execution_verified=true` **запрещены**. Смена режима в ZDO —
+  наблюдаемый факт, не доказательство исполнения работы.
+
+HTTP-контракт (поля записи команды) не ломается: новые значения `command` и
+новые коды `observation.current` / `terminal.reason` добавляются, существующие
+поля и их семантика сохраняются.
+
+### [S2.7] MartinAI: детерминированное сопоставление четырёх фраз
+
+`martin_ai/text_commands.py`: четыре frozenset-фразы → четыре команды.
+Нормализация **без изменений** (casefold + фиксированный набор пунктуации →
+пробелы + `str.split()`). Никакого fuzzy/подстрок/LLM/сети. Неизвестная фраза →
+`MartinAIError("unknown_text_command")` до любого HTTP; исходная фраза и токен
+не отражаются.
+
+Словарь (нормализованные формы):
+
+- `follow_player`: `мартин за мной`, `мартин следуй за мной`, `мартин иди за мной`
+  (уже есть, не менять)
+- `gather_wood`: `мартин руби дерево`, `мартин руби деревья`
+- `gather_stone`: `мартин добывай камень`, `мартин добывай камни`
+- `repair_restock`: `мартин ремонтируй`, `мартин ремонтируй и пополняй`
+
+`BridgeClient` расширяется: убирается hard-code `command=="follow_player"`
+(`client.py:212,288`) → валидация по множеству допустимых команд;
+терминальные verdict-проверки обобщаются (`mode_confirmed` допустим для
+work-команд). CLI: `text` принимает любую из четырёх фраз; добавляются
+прямые подкоманды `wood|stone|repair` (аналог `follow`). Exit-коды и
+безопасный JSON на stderr — без изменений.
+
+### [S2.8] MartinVoice: PTT → STT → MartinAI → MartinBridge
+
+Подключается существующий `TranscriptionWorker(on_result=...)`
+(`martin_voice/speech/transcriber.py`). В `_on_transcription_result`
+(`martin_voice/main.py:166`) добавляется командный путь **до** LLM-ответа:
+
+1. `martin_ai.text_commands.parse_text_command(text)` — детерминированный,
+   без I/O.
+2. При совпадении — отправка в MartinBridge через `martin_ai` (subprocess
+   `python -m martin_ai text "..."` **или** прямой импорт `BridgeClient`;
+   выбирается прямой импорт — меньше накладных, тот же процесс Python).
+3. Неизвестная фраза — **не** создаёт игровую команду; при включённом
+   `reply_enabled` уходит в существующий LLM-путь как раньше, иначе только лог.
+
+Запись WAV, PTT-машина, STT-модель, TTS, LLM-клиент **не изменяются**.
+Новые ключи конфига MartinVoice: `command_enabled` (default `false`),
+`command_bridge_port` (default `8765`), `command_bridge_token_env` (default
+`MARTINBRIDGE_TOKEN`). Токен — только из переменной окружения, не в конфиг.
+`BridgeClient` синхронный (до 15 с ожидания) — вызывается в отдельном
+worker-потоке, чтобы не блокировать STT/PTT (паттерн `ReplyWorker`, epoch).
+
+Отправка команды **не** считается исполнением: клиент возвращает JSON со
+статусом; MartinVoice пишет его в лог, никаких голосовых подтверждений в V1.
+
+### [S2.9] Согласованность сборок
+
+Работа ведётся в worktree `D:\Projects\MartinBridge-Codex`, ветка
+`feature/martin-voice-commands-v1`, база `be771e1` (`codex/martinai-stage-b2a`).
+Ветка `feature/ocrs-minimal-recall` (`e85f819`) и ветки P0 не изменяются.
+MinimalRecall / NativeRecallActions **не переносятся и не используются**.
+`.ai-workflow` не изменяется.
+
+## [S3] Out of Scope
+
+- Emergency Recall P0, Work Fence, ThreatResponse, Container Claim Registry.
+- Изменение экспериментальных веток P0.
+- LLM, TTS, облачные сервисы в командном пути (существующие LLM/TTS
+  MartinVoice остаются как есть, но в V1-команды не вовлечены).
+- Имитация нажатий клавиш и кликов по радиальному меню.
+- Новые механики NPC, новые рабочие режимы, новые поведения Follow.
+- Deploy, push, merge, замена установленных DLL в игровом профиле.
+- Голосовые подтверждения/реплики Мартина на команды.
+- Обобщение на команды вне четырёх (Ore, Forage, Hunt, Smelt, …).
+- Исправление NuGet-restore (обходится `--no-restore`, см. Journey log).
+
+## Tasks
+
+- [x] T1: `CompanionOrders.OrderFollow/OrderWorkMode` в OCRS — acceptance: новый файл собирается в `Companions.dll` (0 ошибок), тела повторяют `ToggleFollow`/`SetActionMode` с SET-семантикой, существующие файлы `src/` не изменены (covers: S2.2, S2.3, S2.4)
+- [x] T2: Unit-тесты фасада (harness в духе `Companions.MinimalRecall.Tests`) — acceptance: проверены порядок операций, SET-no-op, гашение Repair при Follow, сосуществование Follow+Wood/Stone (covers: S2.2, S2.3, S2.4) (depends: T1)
+- [ ] T3: MartinBridge — whitelist 4 команд + диспетчер + work-mode observation — acceptance: `dotnet build` 0 ошибок; `MartinBridge.Tests` PASS; `follow_player` зовёт `OrderFollow`, три work-команды зовут `OrderWorkMode`; `execution_verified=false` во всех путях (covers: S2.6) (depends: T1)
+- [ ] T4: MartinAI — словарь 4 команд + обобщение `BridgeClient`/CLI — acceptance: `pytest` PASS (все старые + новые фразы), неизвестная фраза не создаёт HTTP, `ruff`/`bandit` PASS (covers: S2.7) (depends: T3)
+- [ ] T5: MartinVoice — командный путь STT→MartinAI→MartinBridge — acceptance: `pytest` PASS, запись/PTT/STT не изменены, новые ключи конфига, unknown-фраза не даёт игровой команды (covers: S2.8) (depends: T4)
+- [ ] T6: Инструкция запуска Windows + карта фраза→метод — acceptance: воспроизводимые команды для всех четырёх команд, указаны токен/порт/ветки (covers: S2.1, S2.8)
+- [ ] T7: Игровая проверка четырёх команд + переход Follow после Wood/Stone/Repair — acceptance: заполненный чек-лист по S2.3; HTTP `completed` не выдаётся за исполнение (covers: S2.3, S2.6)
+
+## Journey log
