@@ -18,6 +18,7 @@ from martin_voice.applog import setup_logging
 from martin_voice.audio_input import format_device_table, list_input_devices
 from martin_voice.audio_output import WavPlayer
 from martin_voice.audio_storage import WavRecorder
+from martin_voice.command_dispatch import CommandDispatcher
 from martin_voice.config import Config, config_path, load_config, save_config
 from martin_voice.llm.client import OpenAiChatClient, default_persona_path
 from martin_voice.push_to_talk import PTT_KEYS, PttController, make_listener
@@ -166,8 +167,9 @@ def _stdin_loop(event_queue: queue.Queue) -> None:
 def _on_transcription_result(
     result: TranscriptionResult | TranscriberError,
     reply_worker: ReplyWorker | None = None,
+    command_dispatcher: CommandDispatcher | None = None,
 ) -> None:
-    """Результат STT: печать + submit в reply (из worker-потока STT, неблокирующе)."""
+    """Результат STT: печать + игровая команда или submit в reply (из STT-потока)."""
     if isinstance(result, TranscriberError):
         log.error("STT: %s", result)
         return
@@ -175,6 +177,9 @@ def _on_transcription_result(
         print(f"[STT] {result.path.name}: (речь не распознана)")
         return
     print(f"[STT] {result.path.name} ({result.language or '?'}): {result.text}")
+    if command_dispatcher is not None and command_dispatcher.submit(result.text):
+        log.info("Game command queued: %s", result.path.name)
+        return
     if reply_worker is not None and not reply_worker.submit(result):
         log.info("Ответ не поставлен в очередь: %s", result.path.name)
 
@@ -310,8 +315,23 @@ def run_app(cfg: Config) -> int:
             on_result=_on_reply_result,
         )
 
+    command_dispatcher: CommandDispatcher | None = None
+    if cfg.command_enabled:
+        if CommandDispatcher.available():
+            command_dispatcher = CommandDispatcher(
+                port=cfg.command_bridge_port,
+                token_env=cfg.command_bridge_token_env,
+            )
+            command_dispatcher.start()
+        else:
+            log.warning(
+                "command_enabled=true, but martin_ai is not importable (%s) — "
+                "voice commands are disabled",
+                CommandDispatcher.import_error(),
+            )
+
     def _stt_on_result(result: TranscriptionResult | TranscriberError) -> None:
-        _on_transcription_result(result, reply_worker)
+        _on_transcription_result(result, reply_worker, command_dispatcher)
 
     worker = TranscriptionWorker(transcriber, on_result=_stt_on_result)
 
@@ -424,8 +444,13 @@ def run_app(cfg: Config) -> int:
         def cleanup_reply() -> None:
             _shutdown_reply(reply_worker)
 
+        def cleanup_commands() -> None:
+            if command_dispatcher is not None:
+                command_dispatcher.close()
+
         for cleanup in (
             cleanup_stt,
+            cleanup_commands,
             cleanup_reply,
             controller.shutdown,
             recorder.close,

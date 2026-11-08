@@ -43,6 +43,10 @@ class Config:
     tts_base_url: str = ""  # "" = брать llm_base_url; только корень, без /v1/
     tts_speed: float = 1.0
     output_device: int | None = None  # None = системный дефолт
+    # Martin Voice Commands V1: голосовые команды → MartinAI → MartinBridge
+    command_enabled: bool = False
+    command_bridge_port: int = 8765
+    command_bridge_token_env: str = "MARTINBRIDGE_TOKEN"  # ИМЯ env-переменной, не значение
 
 
 def config_path(base_dir: Path) -> Path:
@@ -151,7 +155,7 @@ def _validated(name: str, value: object) -> object:
         if not isinstance(value, str) or value.upper() not in _LOG_LEVELS:
             raise ValueError(value)
         return value.upper()
-    if name in ("reply_enabled", "tts_enabled"):
+    if name in ("reply_enabled", "tts_enabled", "command_enabled"):
         if not isinstance(value, bool):
             raise ValueError(value)
         return value
@@ -188,6 +192,14 @@ def _validated(name: str, value: object) -> object:
         if bad or not 1.0 <= value <= 120.0:
             raise ValueError(value)
         return float(value)
+    if name == "command_bridge_port":
+        if isinstance(value, bool) or not isinstance(value, int) or not 1024 <= value <= 65535:
+            raise ValueError(value)
+        return value
+    if name == "command_bridge_token_env":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(value)
+        return value.strip()
     if name in ("tts_voice", "tts_voice_en"):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(value)
