@@ -9,3 +9,5 @@ recordings/
 logs/
 models/
 *.wav
+
+gui_config.json

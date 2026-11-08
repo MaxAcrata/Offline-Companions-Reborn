@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import importlib
 import logging
 import os
 import queue
@@ -156,12 +157,15 @@ def _handle_command(
     return True
 
 
-def _stdin_loop(event_queue: queue.Queue) -> None:
+def _stdin_loop(event_queue: queue.Queue, quit_on_eof: bool = False) -> None:
     try:
         for line in sys.stdin:
             event_queue.put(("cmd", line.strip()))
     except (OSError, ValueError):
         pass
+    finally:
+        if quit_on_eof:
+            event_queue.put(("cmd", "quit"))
 
 
 def _on_transcription_result(
@@ -281,9 +285,10 @@ def _shutdown_reply(reply_worker: ReplyWorker | None) -> None:
         )
 
 
-def run_app(cfg: Config) -> int:
+def run_app(cfg: Config, *, managed: bool = False) -> int:
     config_file = config_path(BASE_DIR)
-    _select_device(cfg, config_file)
+    if not managed:
+        _select_device(cfg, config_file)
 
     if cfg.ptt_key not in PTT_KEYS:
         log.warning("Неизвестная PTT-клавиша %r, используется ctrl_l", cfg.ptt_key)
@@ -371,6 +376,8 @@ def run_app(cfg: Config) -> int:
         try:
             transcriber.load()
             log.info("STT активирован (is_ready=True)")
+            if managed:
+                print("[CONTROL] stt-ready", flush=True)
         except TranscriberError as exc:
             log.error("STT отключён, PTT продолжает работу: %s", exc)
         except Exception as exc:  # защита фонового потока
@@ -402,7 +409,13 @@ def run_app(cfg: Config) -> int:
         threading.Thread(target=_stt_load_thread, name="stt-load", daemon=True).start()
         if tts is not None:
             threading.Thread(target=_tts_load_thread, name="tts-load", daemon=True).start()
-        threading.Thread(target=_stdin_loop, args=(event_queue,), name="stdin", daemon=True).start()
+        threading.Thread(
+            target=_stdin_loop,
+            args=(event_queue,),
+            kwargs={"quit_on_eof": managed},
+            name="stdin",
+            daemon=True,
+        ).start()
 
         log.info(
             "MartinVoice %s запущен: PTT=%s, %d Гц, %d кан., лимит %.0f с, выход: %s",
@@ -465,6 +478,8 @@ def run_app(cfg: Config) -> int:
             log.info("MartinVoice остановлен, аудиоресурсы освобождены")
         else:
             log.warning("MartinVoice остановлен, очистка завершилась с ошибками")
+            if managed:
+                return 1
     return 0
 
 
@@ -503,6 +518,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(проверка цепочки без внешнего API и ключа)"
         ),
     )
+    parser.add_argument("--gui-device", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version=f"MartinVoice {__version__}")
     return parser.parse_args(argv)
 
@@ -535,6 +551,22 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
+    if args.gui_device is not None:
+        import json
+
+        from martin_voice.gui_devices import resolve
+
+        try:
+            saved = json.loads(args.gui_device)
+            if not isinstance(saved, dict):
+                raise ValueError("Invalid microphone identity")
+            cfg.device = resolve(saved, list_input_devices(cfg.sample_rate, cfg.channels)).index
+        except (ValueError, OSError):
+            print("[CONTROL] ERROR: Микрофон недоступен. Обновите список устройств.", flush=True)
+            return 1
+        cfg.command_enabled = True
+        cfg.reply_enabled = False
+        cfg.tts_enabled = False
     cfg = apply_mode(cfg, args.mode, args.tts)
     setup_logging(cfg.log_level, log_dir=BASE_DIR / "logs")
 
@@ -550,6 +582,16 @@ def main(argv: list[str] | None = None) -> int:
             os.environ[cfg.llm_api_key_env] = "mock-key"  # только в этом процессе
         log.info("Mock LLM: %s (ключ env подставлен для теста)", cfg.llm_api_key_env)
     try:
+        if args.gui_device is not None:
+            # Windows native NumPy DLL initialization can hang on first import
+            # from stt-load with CREATE_NO_WINDOW. Warm imports in the CHILD main
+            # thread; model loading stays in the existing background worker.
+            try:
+                importlib.import_module("faster_whisper")
+            except ImportError:
+                log.error("STT: faster-whisper недоступен в выбранном окружении")
+                return 1
+            return run_app(cfg, managed=True)
         return run_app(cfg)
     finally:
         if mock_server is not None:
