@@ -13,43 +13,25 @@ import subprocess  # nosec B404
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from martin_voice.audio_input import DeviceInfo
-from martin_voice.config import load_config, save_config
+from martin_voice.config import load_config
 from martin_voice.gui_devices import resolve
+from martin_voice.gui_settings import load_preferences, save_preferences
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SETTINGS = BASE_DIR / "gui_config.json"
 
 
 def load_selection(path: Path = SETTINGS) -> dict | None:
-    if not path.exists():
-        return None
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or not isinstance(raw.get("microphone"), dict):
-        raise ValueError("Некорректный gui_config.json. Выберите микрофон заново.")
-    saved = raw["microphone"]
-    if (
-        set(saved) != {"name", "hostapi", "channels"}
-        or not all(isinstance(saved[k], str) and saved[k] for k in ("name", "hostapi"))
-        or type(saved["channels"]) is not int
-        or saved["channels"] < 1
-    ):
-        raise ValueError("Некорректное описание микрофона. Выберите его заново.")
-    return saved
+    return load_preferences(path).microphone
 
 
 def save_selection(saved: dict, path: Path = SETTINGS) -> None:
-    # Reuse existing atomic UTF-8 writer; only the microphone identity is serialized.
-    @dataclass
-    class Settings:
-        microphone: dict
-
-    safe = {k: saved[k] for k in ("name", "hostapi", "channels")}
-    if not save_config(path, Settings(safe)):  # type: ignore[arg-type]
-        raise OSError("Не удалось сохранить выбор микрофона")
+    prefs = load_preferences(path)
+    prefs.microphone = saved
+    save_preferences(prefs, path)
 
 
 def child_env() -> dict[str, str]:
@@ -96,6 +78,7 @@ class VoiceSession:
         self._stop = threading.Event()
         self._secrets: tuple[str, ...] = ()
         self._fault = threading.Event()
+        self._start_lock = threading.Lock()
 
     @property
     def active(self) -> bool:
@@ -112,17 +95,25 @@ class VoiceSession:
                 self.events.put_nowait(item)
 
     def start(self, saved: dict) -> bool:
-        if self.active:
-            return False
-        cfg = load_config(BASE_DIR / "config.json")
-        self._secrets = tuple(
-            os.environ.get(k, "") for k in (cfg.command_bridge_token_env, cfg.llm_api_key_env)
-        )
-        self._stop.clear()
-        self._fault.clear()
-        self._thread = threading.Thread(target=self._run, args=(saved,), daemon=True)
-        self._thread.start()
-        return True
+        # Callbacks are normally serialized by Tk, but the session also owns the
+        # concurrency invariant when invoked by tests or another control thread.
+        with self._start_lock:
+            if self.active:
+                return False
+            cfg = load_config(BASE_DIR / "config.json")
+            self._secrets = tuple(
+                os.environ.get(k, "") for k in (cfg.command_bridge_token_env, cfg.llm_api_key_env)
+            )
+            self._stop.clear()
+            self._fault.clear()
+            self._thread = threading.Thread(target=self._run, args=(saved,), daemon=True)
+            self._thread.start()
+            return True
+
+    def wait_stopped(self) -> None:
+        """Called after the Tk loop exits; keep ownership until graceful shutdown."""
+        if self._thread is not None:
+            self._thread.join()
 
     def stop(self) -> None:
         self._stop.set()
@@ -148,8 +139,8 @@ class VoiceSession:
         fault = False
         try:
             self.emit("state", "запуск")
+            self.emit("log", "ON: запуск martin_voice --mode stt; проверка микрофона…")
             device = resolve(saved, probe_devices())
-            save_selection(saved)
             if self._stop.is_set():
                 return
             # Fixed interpreter/module; the JSON identity is one argument, no shell.
@@ -175,6 +166,7 @@ class VoiceSession:
                 bufsize=1,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            self.emit("log", f"STT запущен: process handle PID={process.pid}; ожидание готовности.")
             reader = threading.Thread(target=self._read_output, args=(process,), daemon=True)
             reader.start()
             quit_at = None

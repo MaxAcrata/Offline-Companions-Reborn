@@ -67,7 +67,7 @@ def test_selection_round_trip_utf8_and_whitelist(tmp_path):
     assert not content.startswith(b"\xef\xbb\xbf")
     assert "Микрофон" in content.decode("utf-8")
     assert b"never-store-this" not in content
-    assert set(json.loads(content)) == {"microphone"}
+    assert set(json.loads(content)) == {"microphone", "remember_microphone", "theme"}
 
 
 @pytest.mark.parametrize(
@@ -76,7 +76,6 @@ def test_selection_round_trip_utf8_and_whitelist(tmp_path):
         "[]",
         "{}",
         "null",
-        '{"microphone": null}',
         '{"microphone": {"name": "x", "hostapi": "MME", "channels": true}}',
         "bad-json",
     ],
@@ -123,6 +122,8 @@ def fake_child(monkeypatch, tmp_path):
     )
 
     def spawn(args, **kwargs):
+        assert args[args.index("-m") + 1] == "martin_voice"
+        assert "martin_voice.gui" not in args
         assert args[args.index("--mode") + 1] == "stt"
         assert "--gui-device" in args
         child = real_popen([sys.executable, "-u", "-c", script, str(marker)], **kwargs)

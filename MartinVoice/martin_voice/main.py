@@ -583,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
         log.info("Mock LLM: %s (ключ env подставлен для теста)", cfg.llm_api_key_env)
     try:
         if args.gui_device is not None:
+            log.info("Управляемый STT: runtime PID=%d, модуль martin_voice (не GUI)", os.getpid())
             # Windows native NumPy DLL initialization can hang on first import
             # from stt-load with CREATE_NO_WINDOW. Warm imports in the CHILD main
             # thread; model loading stays in the existing background worker.
