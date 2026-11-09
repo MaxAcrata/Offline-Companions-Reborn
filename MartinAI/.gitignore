@@ -7,3 +7,6 @@ htmlcov/
 .env
 .env.*
 *.log
+.chasm-runs/
+.pytest-tmp*/
+chasm-test-*.txt

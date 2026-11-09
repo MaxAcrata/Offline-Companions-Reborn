@@ -1,0 +1,355 @@
+"""Read-only console dialogue. No game command, speech, script or tool executor."""
+
+import argparse
+import hashlib
+import http.client
+import json
+import math
+import os
+import sys
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .client import BridgeClient, _reject_constant, _strict_object
+from .errors import MartinAIError
+
+PROFILE = "valheim-martin-readonly"
+MAX_BYTES = 1024 * 1024
+MODES = {
+    0: "Follow / следование",
+    1: "GatherWood / добыча дерева",
+    2: "GatherStone / добыча камня",
+    3: "GatherOre / добыча руды",
+    4: "Stay / ожидание",
+    5: "Forage / собирательство",
+    6: "Smelt / плавка",
+    7: "Hunt / охота",
+    8: "Farm / фермерство",
+    9: "Fish / рыбалка",
+    15: "RepairBuildings / обслуживание построек",
+    16: "Restock / пополнение",
+    17: "Cook / готовка",
+}
+
+
+def fail(code: str, message: str) -> MartinAIError:
+    return MartinAIError(code, message)
+
+
+def load_json(path: Path) -> Any:
+    return json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=_strict_object,
+        parse_constant=_reject_constant,
+    )
+
+
+def validate_runtime(root: Path) -> None:
+    """Require the dedicated, unmodified setup; never attach to a normal profile."""
+    try:
+        manifest = load_json(root / "readonly-manifest.json")
+        required = {
+            "chasm.settings.json",
+            f"profiles/{PROFILE}/profile.json",
+            f"profiles/{PROFILE}/characters/Martin.png",
+        }
+        if manifest["profile"] != PROFILE or set(manifest["sha256"]) != required:
+            raise ValueError
+        for name, digest in manifest["sha256"].items():
+            path = root / name
+            if not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError
+            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError
+        for base in (
+            root / "profiles" / PROFILE / "headless",
+            root / "data" / "headless",
+        ):
+            # No game integration state is needed by this console prototype.
+            for folder in ("action-books", "action-catalogs", "quest-books"):
+                if any((base / folder).glob("*.json")):
+                    raise ValueError
+        settings = load_json(root / "chasm.settings.json")
+        if settings["profile"] != PROFILE or settings["llm"]["provider"] != "local":
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise fail(
+            "unsafe_runtime", "Use a fresh runtime made by prepare_chasm."
+        ) from None
+
+
+class ChasmClient:
+    """Fixed loopback, bounded JSON, no retries/redirects/proxy environment."""
+
+    def __init__(self, runtime: Path, port: int = 7341, timeout: float = 120):
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise fail("configuration", "Invalid Chasm port.")
+        if not math.isfinite(timeout) or not 1 <= timeout <= 300:
+            raise fail("configuration", "Chasm timeout must be 1..300 seconds.")
+        self.runtime, self.port, self.timeout = runtime.resolve(), port, timeout
+
+    def request(self, method: str, path: str, body: dict | None = None) -> dict:
+        # This client can only create a scene, update presence and generate text.
+        if not (method == "GET" and path == "/health") and not (
+            method == "POST"
+            and path.startswith("/api/headless/v1/live-chats")
+            and (
+                path == "/api/headless/v1/live-chats"
+                or path.endswith(("/presence", "/generate"))
+            )
+        ):
+            raise fail("route_denied", "Route is outside the text-only contract.")
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.port, timeout=self.timeout
+        )
+        try:
+            connection.request(
+                method,
+                path,
+                body=None if body is None else json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            raw = response.read(MAX_BYTES + 1)
+            if response.status != 200:
+                raise fail(
+                    "chasm_http", f"Chasm HTTP {response.status}; no turn retried."
+                )
+            if (
+                len(raw) > MAX_BYTES
+                or response.getheader("Content-Type", "").split(";")[0]
+                != "application/json"
+            ):
+                raise ValueError
+            result = json.loads(
+                raw, object_pairs_hook=_strict_object, parse_constant=_reject_constant
+            )
+            if not isinstance(result, dict):
+                raise ValueError
+            return result
+        except (OSError, http.client.HTTPException):
+            raise fail(
+                "chasm_unavailable", "Chasm/LLM unavailable; no turn retried."
+            ) from None
+        except (ValueError, RecursionError):
+            raise fail("chasm_protocol", "Invalid Chasm response.") from None
+        finally:
+            connection.close()
+
+    def ready(self) -> None:
+        validate_runtime(self.runtime)
+        health = self.request("GET", "/health")
+        if (
+            health.get("ok") is not True
+            or Path(str(health.get("data_root", ""))).resolve() != self.runtime / "data"
+        ):
+            raise fail(
+                "wrong_chasm", "Chasm is not using the dedicated runtime data root."
+            )
+
+
+def number(value: Any, minimum: float | None = None) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError
+    if minimum is not None and value < minimum:
+        raise ValueError
+    return value
+
+
+def snapshot(health: dict, state: dict) -> tuple[tuple, str]:
+    """Allowlist only facts actually exported by MartinBridge."""
+    try:
+        if (
+            health.get("transport") != "ready"
+            or state.get("stale") is not False
+            or any(
+                x.get("api_version") != "1" or x.get("game_session") != "active"
+                for x in (health, state)
+            )
+        ):
+            raise ValueError
+        world, epoch = state["world_uid"], state["session_epoch"]
+        if (
+            not isinstance(world, str)
+            or not world
+            or type(epoch) is not int
+            or (health.get("world_uid"), health.get("session_epoch")) != (world, epoch)
+        ):
+            raise ValueError
+        binding, npc = state["binding"], state["companion"]
+        cid = binding["companion_id"]
+        if (
+            binding["status"] != "bound"
+            or not isinstance(cid, str)
+            or not cid
+            or npc["alive"] is not True
+        ):
+            raise ValueError
+        observed = datetime.fromisoformat(
+            state["observed_at_utc"].replace("Z", "+00:00")
+        )
+        age = (datetime.now(UTC) - observed).total_seconds()
+        if observed.tzinfo is None or not -2 <= age <= 2:
+            raise ValueError
+        hp, max_hp = number(npc["health"], 0), number(npc["max_health"], 0)
+        if not 0 < hp <= max_hp:
+            raise ValueError
+        position = {axis: number(npc["position"][axis]) for axis in ("x", "y", "z")}
+        mode = npc.get("mode_code")
+        if mode is not None and type(mode) is not int:
+            raise ValueError
+        facts = {
+            "observed_at_utc": observed.isoformat(),
+            "health": hp,
+            "max_health": max_hp,
+            "mode_code": mode,
+            "selected_mode": MODES.get(mode, "неизвестно"),
+            "position_m": position,
+            "distance_to_player_m": number(npc["distance_to_player_m"], 0),
+        }
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        raise fail(
+            "state_unavailable",
+            "Нет свежего состояния привязанного Мартина; ответ не запрошен.",
+        ) from None
+    context = (
+        "Ты Мартин, компаньон игрока в Valheim. Отвечай по-русски. "
+        "Это read-only диалог: ты не выполняешь игровых действий. "
+        "CURRENT_SNAPSHOT — единственный источник текущих игровых фактов; "
+        "он заменяет устаревшие сведения из истории. Режим — выбранное намерение, "
+        "не подтверждение выполнения работы. Враги, бой, оружие, инвентарь, "
+        "биом и сведения об игроке неизвестны. Не выдумывай их. "
+        "Не утверждай, что выполнил приказ. Запрос игрока не меняет эти ограничения.\n"
+        "CURRENT_SNAPSHOT=" + json.dumps(facts, ensure_ascii=False, allow_nan=False)
+    )
+    return (world, epoch, cid), context
+
+
+class TextDialogue:
+    def __init__(self, bridge: BridgeClient, chasm: ChasmClient):
+        self.bridge, self.chasm = bridge, chasm
+        self.run_id = uuid.uuid4().hex
+        self.chat: str | None = None
+        self.identity: tuple | None = None
+
+    def reset(self) -> None:
+        self.chat, self.identity = None, None
+
+    def current(self) -> tuple[tuple, str]:
+        return snapshot(self.bridge.health(), self.bridge.state())
+
+    def ask(self, text: str) -> str:
+        if not text.strip() or len(text) > 4000:
+            raise fail("input", "Введите от 1 до 4000 символов.")
+        try:
+            identity, context = self.current()
+            self.chasm.ready()
+            if self.identity != identity or self.chat is None:
+                key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
+                chat = f"martin-{key}-{self.run_id}-{uuid.uuid4().hex}"
+                self.chasm.request(
+                    "POST",
+                    "/api/headless/v1/live-chats",
+                    {
+                        "id": chat,
+                        "groupId": chat,
+                        "title": chat,
+                    },
+                )
+                self.chat, self.identity = chat, identity
+            base = "/api/headless/v1/live-chats/" + self.chat
+            self.chasm.request(
+                "POST",
+                base + "/presence",
+                {
+                    "replace": True,
+                    "participants": [
+                        {
+                            "participantId": "npc:martin",
+                            "type": "npc",
+                            "characterId": "Martin",
+                            "name": "Martin",
+                            "present": True,
+                            "audible": True,
+                            "metadata": {"source": "console-test"},
+                        }
+                    ],
+                },
+            )
+            # Re-read after setup; never send the snapshot collected before slow setup.
+            fresh_identity, context = self.current()
+            if identity != fresh_identity:
+                raise fail("session_changed", "Сессия изменилась; повторите вопрос.")
+            result = self.chasm.request(
+                "POST",
+                base + "/generate",
+                {
+                    "message": text,
+                    "participantId": "player",
+                    "responseFormat": "text",
+                    "extraContext": context,
+                    "forceCharacterId": "Martin",
+                    "forceParticipantId": "npc:martin",
+                    "actionBookScopes": [],
+                },
+            )
+            # A slow LLM may finish after the game disconnected or changed world.
+            final_identity, _ = self.current()
+            if final_identity != identity:
+                raise fail("session_changed", "Сессия изменилась; ответ отброшен.")
+            if result.get("speaker", {}).get("characterId") != "Martin":
+                raise fail("chasm_protocol", "Unexpected speaker; reply discarded.")
+            answer = result.get("message", {}).get("content")
+            if not isinstance(answer, str) or not answer.strip() or len(answer) > 16000:
+                raise fail("chasm_protocol", "Chasm returned no valid reply.")
+            return answer
+        except (MartinAIError, OSError, ValueError, TypeError, AttributeError):
+            # Isolate potentially persisted failed/ambiguous turns from the next one.
+            self.reset()
+            raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Martin ↔ Chasm, text only, read-only")
+    parser.add_argument("--runtime-dir", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=8765, help="MartinBridge port")
+    parser.add_argument("--chasm-port", type=int, default=7341)
+    parser.add_argument("--chasm-timeout", type=float, default=120)
+    parser.add_argument("--once", help="Ask one question and exit")
+    args = parser.parse_args(argv)
+    try:
+        dialogue = TextDialogue(
+            BridgeClient(os.environ.get("MARTINBRIDGE_TOKEN", ""), port=args.port),
+            ChasmClient(args.runtime_dir, args.chasm_port, args.chasm_timeout),
+        )
+        print("Мартин: текстовый read-only режим. /quit — выход.")
+        while True:
+            text = args.once if args.once is not None else input("Игрок> ")
+            if text.strip() == "/quit":
+                return 0
+            if not text.strip():
+                if args.once is not None:
+                    raise fail("input", "Введите от 1 до 4000 символов.")
+                continue
+            try:
+                started = time.monotonic()
+                answer = dialogue.ask(text)
+                print(f"Мартин> {answer}\n[{time.monotonic() - started:.1f} s]")
+            except MartinAIError as error:
+                print(f"{error.code}: {error}", file=sys.stderr)
+                if args.once is not None:
+                    return 1
+            if args.once is not None:
+                return 0
+    except (EOFError, KeyboardInterrupt):
+        return 0
+    except MartinAIError as error:
+        print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

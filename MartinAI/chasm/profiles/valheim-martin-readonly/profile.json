@@ -1,0 +1,8 @@
+{
+  "id": "valheim-martin-readonly",
+  "name": "Valheim Martin — read-only console",
+  "description": "Isolated text test. No actions, voice, FNV integration or save-sync.",
+  "bundleVersion": 1,
+  "game": "valheim",
+  "characters": [{"name": "Martin"}]
+}
