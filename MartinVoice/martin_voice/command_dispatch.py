@@ -8,13 +8,16 @@ worker-потоке (BridgeClient синхронный), поэтому PTT/STT 
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 import queue
 import threading
+import time
+import uuid
 from dataclasses import dataclass
 from typing import Any
+
+from martin_voice.voice_events import emit
 
 log = logging.getLogger(__name__)
 
@@ -31,34 +34,42 @@ except ImportError as exc:  # pragma: no cover - depends on deployment layout
     _IMPORT_ERROR = exc
 
 
-@dataclass
-class CommandResult:
-    """Итог отправки одной команды (для лога/печати)."""
+_TERMINAL = {"completed", "refused", "aborted"}
 
+
+@dataclass(frozen=True)
+class CommandJob:
     phrase: str
     command: str
-    status: str
-    detail: str = ""
+    utterance: str
+    queued_at: float
+
+
+@dataclass
+class Observation:
+    job: CommandJob
+    client: Any
+    command_id: str
+    accepted_at: float
+    signature: tuple = ()
 
 
 class CommandDispatcher:
-    """Очередь команд + один worker-поток. Не блокирует STT и PTT."""
+    """One delivery worker and one bounded observer; never wait for NPC work to send."""
 
     def __init__(
-        self,
-        *,
-        port: int = 8765,
-        token_env: str = "MARTINBRIDGE_TOKEN",
-        timeout: float = 2.0,
-        wait_seconds: float = 15.0,
-    ) -> None:
+        self, *, port=8765, token_env="MARTINBRIDGE_TOKEN", timeout=2.0, wait_seconds=15.0
+    ):
         self._port = port
         self._token_env = token_env
         self._timeout = timeout
         self._wait_seconds = wait_seconds
-        self._queue: queue.Queue[str | None] = queue.Queue(maxsize=8)
+        self._queue: queue.Queue[CommandJob | None] = queue.Queue(maxsize=8)
+        self._observations: queue.Queue[Observation] = queue.Queue(maxsize=8)
         self._thread: threading.Thread | None = None
+        self._observer: threading.Thread | None = None
         self._closed = threading.Event()
+        self._start_lock = threading.Lock()
 
     @staticmethod
     def available() -> bool:
@@ -66,95 +77,198 @@ class CommandDispatcher:
 
     @staticmethod
     def import_error() -> str:
-        return "" if _IMPORT_ERROR is None else f"{_IMPORT_ERROR}"
+        return "" if _IMPORT_ERROR is None else "MartinAI import failed"
 
     def start(self) -> None:
-        if self._thread is not None or not self.available():
-            return
-        self._thread = threading.Thread(target=self._run, name="martin-command", daemon=True)
-        self._thread.start()
-        log.info(
-            "command-dispatch: ready (port=%s, token env=%s)",
-            self._port,
-            self._token_env,
-        )
+        with self._start_lock:
+            if self._thread is not None or self._closed.is_set() or not self.available():
+                return
+            self._thread = threading.Thread(target=self._run, name="martin-command", daemon=True)
+            self._observer = threading.Thread(
+                target=self._observe, name="martin-observe", daemon=True
+            )
+            self._thread.start()
+            self._observer.start()
 
-    def submit(self, text: str) -> bool:
-        """Поставить распознанный текст в очередь команд.
-
-        Возвращает True только если фраза — известная игровая команда и она
-        поставлена в очередь. Неизвестные фразы дают False (не команда).
-        """
+    def submit(self, text: str, *, utterance_id: str = "") -> bool:
         if self._closed.is_set() or not self.available():
             return False
+        started = time.monotonic()
+        utterance = utterance_id or uuid.uuid4().hex
         try:
-            parse_text_command(text)
-        except MartinAIError:
+            command = parse_text_command(text)
+        except Exception:
+            emit("not_sent", utterance, reason="unknown_phrase")
             return False
-        except Exception:  # noqa: BLE001 - never break the STT thread
-            return False
+        emit("routed", utterance, command=command, route_ms=(time.monotonic() - started) * 1000)
+        job = CommandJob(text, command, utterance, time.monotonic())
         try:
-            self._queue.put_nowait(text)
+            self._queue.put_nowait(job)
+            emit("queued", utterance, command=command)
             return True
         except queue.Full:
+            emit("not_sent", utterance, command=command, reason="queue_full")
             return False
 
     def close(self, timeout: float = 2.0) -> None:
         self._closed.set()
-        if self._thread is not None:
-            with contextlib.suppress(queue.Full):
-                self._queue.put_nowait(None)
-            self._thread.join(timeout=timeout)
-            self._thread = None
+        for thread in (self._thread, self._observer):
+            if thread is not None:
+                thread.join(timeout=timeout)
+                if thread.is_alive():
+                    log.warning("Waiting for in-flight HTTP to finish; no new commands will start")
+                    thread.join()  # Preserve ownership; never claim shutdown while alive.
 
     def _run(self) -> None:
         while not self._closed.is_set():
             try:
-                text = self._queue.get(timeout=0.25)
+                job = self._queue.get(timeout=0.05)
             except queue.Empty:
                 continue
-            if text is None:
-                break
-            try:
-                self._dispatch(text)
-            except Exception:  # noqa: BLE001 - worker must survive any client error
-                log.exception("command-dispatch: unexpected failure")
+            if job is not None and not self._closed.is_set():
+                self._dispatch(job)
 
-    def _dispatch(self, text: str) -> None:
-        try:
-            command = parse_text_command(text)
-        except MartinAIError:
-            log.info("command-dispatch: not a game command — ignoring")
+    def _dispatch(self, job: CommandJob) -> None:
+        if self._closed.is_set():
             return
         token = os.environ.get(self._token_env, "")
         if not token:
-            log.warning(
-                "command-dispatch: %s is empty — command '%s' not sent",
-                self._token_env,
-                command,
-            )
+            emit("not_sent", job.utterance, command=job.command, reason="missing_token")
             return
+        started = time.monotonic()
+        emit(
+            "sending", job.utterance, command=job.command, queue_ms=(started - job.queued_at) * 1000
+        )
         try:
-            client = BridgeClient(token, port=self._port, timeout=self._timeout)
-            receipt = client.command(command)
-            command_id = receipt.get("command_id", "?")
-            if receipt.get("status") not in {"completed", "refused", "aborted"}:
-                receipt = client.wait_for_command(command_id, timeout=self._wait_seconds)
-            self._report(command, receipt)
+            client = BridgeClient(
+                token,
+                port=self._port,
+                timeout=self._timeout,
+                on_http=lambda method, elapsed, status: emit(
+                    "http",
+                    job.utterance,
+                    command=job.command,
+                    method=method,
+                    elapsed_ms=elapsed,
+                    status=status,
+                ),
+            )
+            if self._closed.is_set():
+                return
+            receipt = client.command(job.command)
+            accepted_at = time.monotonic()
+            emit("sent", job.utterance, command=job.command)
+            emit(
+                "accepted",
+                job.utterance,
+                command=job.command,
+                submit_ms=(accepted_at - started) * 1000,
+            )
+            self._report(job, receipt, accepted_at)
+            if receipt.get("status") not in _TERMINAL:
+                item = Observation(
+                    job, client, receipt["command_id"], accepted_at, self._signature(receipt)
+                )
+                try:
+                    self._observations.put_nowait(item)
+                except queue.Full:
+                    emit(
+                        "observation_error",
+                        job.utterance,
+                        command=job.command,
+                        reason="observation_queue_full",
+                    )
         except MartinAIError as exc:
-            log.error("command-dispatch: %s failed: %s", command, exc)
-        except Exception:  # noqa: BLE001 - network/protocol errors are expected here
-            log.exception("command-dispatch: %s transport failure", command)
+            stage = (
+                "not_sent"
+                if exc.code in {"invalid_configuration", "unauthorized", "no_game_session"}
+                else "unknown"
+            )
+            emit(stage, job.utterance, command=job.command, reason=exc.code)
+        except Exception:
+            emit("unknown", job.utterance, command=job.command, reason="transport_error")
+
+    def _observe(self) -> None:
+        pending: list[Observation] = []
+        while not self._closed.is_set():
+            if not pending:
+                try:
+                    pending.append(self._observations.get(timeout=0.1))
+                except queue.Empty:
+                    continue
+            while len(pending) < 8:
+                try:
+                    pending.append(self._observations.get_nowait())
+                except queue.Empty:
+                    break
+            for item in pending[:]:
+                if self._closed.is_set():
+                    break
+                if time.monotonic() - item.accepted_at >= self._wait_seconds:
+                    emit("observation_timeout", item.job.utterance, command=item.job.command)
+                    pending.remove(item)
+                    continue
+                try:
+                    receipt = item.client.get_command(item.command_id)
+                    signature = self._signature(receipt)
+                    if signature != item.signature:
+                        self._report(item.job, receipt, item.accepted_at)
+                        item.signature = signature
+                    if receipt.get("status") in _TERMINAL:
+                        pending.remove(item)
+                except Exception:
+                    emit(
+                        "observation_error",
+                        item.job.utterance,
+                        command=item.job.command,
+                        reason="observation_unavailable",
+                    )
+                    pending.remove(item)
+            if pending:
+                self._closed.wait(0.1)
+        for item in pending:
+            emit("stopped", item.job.utterance, command=item.job.command)
 
     @staticmethod
-    def _report(command: str, receipt: dict[str, Any]) -> None:
-        status = receipt.get("status", "?")
+    def _signature(receipt: dict) -> tuple:
+        return (
+            receipt.get("status"),
+            (receipt.get("terminal") or {}).get("reason"),
+            (receipt.get("observation") or {}).get("current"),
+        )
+
+    @staticmethod
+    def _report(job: CommandJob, receipt: dict, accepted_at: float) -> None:
         reason = (receipt.get("terminal") or {}).get("reason") or ""
         observed = (receipt.get("observation") or {}).get("current") or ""
-        invocation = receipt.get("invocation", "?")
-        # completed is never proof of NPC work — log it as an observation only.
-        print(
-            f"[CMD] {command}: status={status} invocation={invocation} "
-            f"observation={observed or '-'} reason={reason or '-'} "
-            f"(execution_verified={receipt.get('execution_verified')})"
+        if reason == "mode_confirmed" and job.command != "follow_player":
+            emit(
+                "mode_confirmed",
+                job.utterance,
+                command=job.command,
+                confirmation_ms=(time.monotonic() - accepted_at) * 1000,
+            )
+        if job.command == "follow_player" and observed in {
+            "follow_target_set",
+            "in_range",
+            "movement_observed",
+            "approach_observed",
+        }:
+            emit(
+                "target_confirmed",
+                job.utterance,
+                command=job.command,
+                confirmation_ms=(time.monotonic() - accepted_at) * 1000,
+            )
+        if reason == "observation_window_expired":
+            emit("observation_timeout", job.utterance, command=job.command, reason=reason)
+        emit(
+            "unverified",
+            job.utterance,
+            command=job.command,
+            status=receipt.get("status"),
+            reason=reason,
+            observed=observed,
+            execution_verified=False,
+            observation_ms=(time.monotonic() - accepted_at) * 1000,
         )

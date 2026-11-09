@@ -1,0 +1,113 @@
+{
+  "model": "small/cpu/int8",
+  "language": "auto",
+  "quality_note": "unlabelled archived WAVs; recognition rate is not accuracy",
+  "load_s": 1.155000900000232,
+  "rows": [
+    {
+      "wav": "rec_20261108_150402_828672_0001.wav",
+      "language": "ru",
+      "command": null,
+      "audio_s": 3.237,
+      "stt_s": 2.6569999999992433,
+      "route_s": 2.7400001272326335e-05
+    },
+    {
+      "wav": "rec_20261108_150443_805137_0002.wav",
+      "language": "de",
+      "command": null,
+      "audio_s": 3.458,
+      "stt_s": 2.5780000000013388,
+      "route_s": 1.8400000044493936e-05
+    },
+    {
+      "wav": "rec_20261108_150522_974877_0003.wav",
+      "language": "ru",
+      "command": "follow_player",
+      "audio_s": 3.445,
+      "stt_s": 2.57799999999952,
+      "route_s": 9.20000093174167e-06
+    },
+    {
+      "wav": "rec_20261108_143612_442638_0006.wav",
+      "language": "ru",
+      "command": "gather_wood",
+      "audio_s": 2.86,
+      "stt_s": 2.625,
+      "route_s": 1.0200001270277426e-05
+    },
+    {
+      "wav": "rec_20261108_150402_828672_0001.wav",
+      "language": "ru",
+      "command": null,
+      "audio_s": 3.237,
+      "stt_s": 2.561999999999898,
+      "route_s": 1.4600000213249587e-05
+    },
+    {
+      "wav": "rec_20261108_150443_805137_0002.wav",
+      "language": "de",
+      "command": null,
+      "audio_s": 3.458,
+      "stt_s": 2.5789999999997235,
+      "route_s": 1.8900000213761814e-05
+    },
+    {
+      "wav": "rec_20261108_150522_974877_0003.wav",
+      "language": "ru",
+      "command": "follow_player",
+      "audio_s": 3.445,
+      "stt_s": 2.5930000000007567,
+      "route_s": 1.0800000382005237e-05
+    },
+    {
+      "wav": "rec_20261108_143612_442638_0006.wav",
+      "language": "ru",
+      "command": "gather_wood",
+      "audio_s": 2.86,
+      "stt_s": 2.609999999998763,
+      "route_s": 1.1300000551273115e-05
+    },
+    {
+      "wav": "rec_20261108_150402_828672_0001.wav",
+      "language": "ru",
+      "command": null,
+      "audio_s": 3.237,
+      "stt_s": 3.0,
+      "route_s": 3.240000114601571e-05
+    },
+    {
+      "wav": "rec_20261108_150443_805137_0002.wav",
+      "language": "de",
+      "command": null,
+      "audio_s": 3.458,
+      "stt_s": 2.625,
+      "route_s": 1.9499999325489625e-05
+    },
+    {
+      "wav": "rec_20261108_150522_974877_0003.wav",
+      "language": "ru",
+      "command": "follow_player",
+      "audio_s": 3.445,
+      "stt_s": 2.5930000000007567,
+      "route_s": 1.1000000085914508e-05
+    },
+    {
+      "wav": "rec_20261108_143612_442638_0006.wav",
+      "language": "ru",
+      "command": "gather_wood",
+      "audio_s": 2.86,
+      "stt_s": 2.625,
+      "route_s": 1.1300000551273115e-05
+    }
+  ],
+  "median_stt_s": 2.60149999999976,
+  "median_route_s": 1.295000038226135e-05,
+  "controlled_transport": {
+    "submit_delay_s": 0.02,
+    "observation_delay_s": 0.5,
+    "first_post_s": 0.020383300001412863,
+    "second_post_s": 0.5410625000004075,
+    "post_gap_s": 0.5206791999989946
+  }
+}

@@ -1,8 +1,9 @@
-"""Martin Voice Control GUI V1.1: system-aware light/dark Tkinter panel."""
+"""Martin Voice Control V1.2 RU: supervised STT and explicit delivery stages."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import queue
 import threading
@@ -18,6 +19,7 @@ from martin_voice.gui_process import BASE_DIR, VoiceSession, probe_devices
 from martin_voice.gui_settings import GuiPreferences, load_preferences, save_preferences
 from martin_voice.gui_theme import PALETTES, effective_theme, style_titlebar
 from martin_voice.gui_widgets import PillButton, RoundedCard
+from martin_voice.voice_events import describe
 
 THEME_LABELS = {"Системная": "system", "Светлая": "light", "Тёмная": "dark"}
 
@@ -34,6 +36,9 @@ class ControlPanel:
         self.results: queue.Queue = queue.Queue()
         self.current_theme = ""
         self.journal_open = False
+        self.delivery_id = ""
+        self.delivery_stages: set[str] = set()
+        self.delivery = tk.StringVar(value="Фактическое действие не проверено")
         problem = ""
         try:
             self.preferences = load_preferences()
@@ -50,7 +55,7 @@ class ControlPanel:
         self.notice = tk.StringVar(value=problem or "Выберите устройство записи.")
         self.labels: list[tuple[tk.Label, str]] = []
         self.frames: list[tk.Frame] = []
-        root.title("Martin Voice Control · V1.1")
+        root.title("Martin Voice Control · V1.2 RU")
         root.geometry("930x660")
         root.minsize(720, 600)
         self.outer = tk.Frame(root, padx=24, pady=22)
@@ -65,7 +70,7 @@ class ControlPanel:
         self.title.pack(anchor="w")
         self.subtitle = tk.Label(
             self.header_left,
-            text="V1.1 · Valheim Voice Companion",
+            text="V1.2 · Русские голосовые команды",
             font=("Segoe UI", 13),
             anchor="w",
         )
@@ -163,6 +168,15 @@ class ControlPanel:
             font=("Segoe UI", 10),
         )
         self.notice_label.pack(fill="x", pady=(12, 6))
+        self.delivery_label = tk.Label(
+            self.outer,
+            textvariable=self.delivery,
+            anchor="w",
+            justify="left",
+            wraplength=850,
+            font=("Segoe UI", 10),
+        )
+        self.delivery_label.pack(fill="x", pady=(0, 6))
         self.journal_button = tk.Button(
             self.outer,
             text="Последние события  ▸",
@@ -203,6 +217,7 @@ class ControlPanel:
     def resize_notice(self, event) -> None:
         if event.widget == self.root:
             self.notice_label.configure(wraplength=max(200, event.width - 50))
+            self.delivery_label.configure(wraplength=max(200, event.width - 50))
 
     def apply_theme(self) -> None:
         self.current_theme = effective_theme(self.preferences.theme)
@@ -210,7 +225,13 @@ class ControlPanel:
         self.colors = c
         for widget in (self.root, self.outer, self.header, self.header_left, self.theme_row):
             widget.configure(bg=c["window"])
-        for widget in (self.title, self.subtitle, self.theme_label, self.notice_label):
+        for widget in (
+            self.title,
+            self.subtitle,
+            self.theme_label,
+            self.notice_label,
+            self.delivery_label,
+        ):
             widget.configure(bg=c["window"], fg=c["text"] if widget == self.title else c["muted"])
         self.badge_card.recolor(c["window"], c["badge"])
         self.badge.configure(bg=c["badge"], fg=c["badge_text"])
@@ -357,6 +378,38 @@ class ControlPanel:
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def show_voice(self, value: str) -> None:
+        try:
+            event = json.loads(value)
+            detail = describe(event)
+        except (ValueError, TypeError, AttributeError):
+            self.append("Нечитаемое событие голосовой команды пропущено.")
+            return
+        self.append(detail)
+        stage, utterance = event.get("stage"), event.get("utterance")
+        if stage == "recognized":
+            self.delivery_id = utterance
+            self.delivery_stages.clear()
+        if (
+            not utterance
+            or utterance != self.delivery_id
+            or stage in {"http", "recorded", "routed"}
+        ):
+            return
+        self.delivery_stages.add(stage)
+        pieces = []
+        for key, label in (
+            ("recognized", "Распознано"),
+            ("sent", "Отправлено"),
+            ("accepted", "Принято Bridge"),
+            ("mode_confirmed", "Подтверждён режим"),
+        ):
+            pieces.append(label + (" ✓" if key in self.delivery_stages else " —"))
+        if "target_confirmed" in self.delivery_stages:
+            pieces.append("Цель Follow подтверждена")
+        pieces.append("Фактическое действие не проверено")
+        self.delivery.set(" · ".join(pieces) + "\n" + detail)
+
     def refresh(self) -> None:
         if self.scanning or self.session.active:
             return
@@ -452,6 +505,8 @@ class ControlPanel:
                 break
             if kind == "state":
                 self.state.set(value)
+            elif kind == "voice":
+                self.show_voice(value)
             else:
                 self.append(value)
         try:

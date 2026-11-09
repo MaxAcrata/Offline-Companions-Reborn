@@ -31,6 +31,7 @@ from martin_voice.speech.transcriber import (
     TranscriptionWorker,
 )
 from martin_voice.tts import TtsBackend, TtsError
+from martin_voice.voice_events import emit
 
 log = logging.getLogger(__name__)
 
@@ -181,7 +182,17 @@ def _on_transcription_result(
         print(f"[STT] {result.path.name}: (речь не распознана)")
         return
     print(f"[STT] {result.path.name} ({result.language or '?'}): {result.text}")
-    if command_dispatcher is not None and command_dispatcher.submit(result.text):
+    emit(
+        "recognized",
+        result.path.name,
+        text=result.text,
+        language=result.language,
+        stt_ms=result.processing_s * 1000,
+        audio_ms=result.duration_s * 1000,
+    )
+    if command_dispatcher is not None and command_dispatcher.submit(
+        result.text, utterance_id=result.path.name
+    ):
         log.info("Game command queued: %s", result.path.name)
         return
     if reply_worker is not None and not reply_worker.submit(result):
@@ -259,6 +270,9 @@ def _build_tts(cfg: Config) -> TtsBackend | None:
 def _shutdown_worker(worker: TranscriptionWorker) -> None:
     """Корректная остановка STT-worker; WAV не удаляются."""
     report = worker.shutdown(timeout=5.0)
+    while not report.thread_stopped:
+        log.warning("STT inference is still finishing; waiting without killing it")
+        report = worker.shutdown(timeout=5.0)
     if report.thread_stopped:
         log.info(
             "STT worker остановлен; осталось заданий: %d",
@@ -303,7 +317,9 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
         tail_ms=cfg.tail_ms,
         max_duration_s=cfg.max_duration_s,
     )
-    transcriber = SpeechTranscriber(download_root=BASE_DIR / "models" / "whisper")
+    transcriber = SpeechTranscriber(
+        download_root=BASE_DIR / "models" / "whisper", language="ru" if managed else None
+    )
 
     # --- Stage 3: LLM backend (opt-in) + TTS (фон) + player + reply-worker ---
     backend = _build_llm_backend(cfg)
@@ -335,8 +351,11 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
                 CommandDispatcher.import_error(),
             )
 
+    stopping = False
+
     def _stt_on_result(result: TranscriptionResult | TranscriberError) -> None:
-        _on_transcription_result(result, reply_worker, command_dispatcher)
+        if not stopping:
+            _on_transcription_result(result, reply_worker, command_dispatcher)
 
     worker = TranscriptionWorker(transcriber, on_result=_stt_on_result)
 
@@ -376,7 +395,7 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
         try:
             transcriber.load()
             log.info("STT активирован (is_ready=True)")
-            if managed:
+            if managed and not stopping:
                 print("[CONTROL] stt-ready", flush=True)
         except TranscriberError as exc:
             log.error("STT отключён, PTT продолжает работу: %s", exc)
@@ -395,6 +414,7 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
         except Exception as exc:
             log.error("Неожиданная ошибка загрузки TTS (%s): %s", "tts-load", exc)
 
+    load_thread = None
     try:
         try:
             recorder.prepare()
@@ -406,7 +426,8 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
         worker.start()
         if reply_worker is not None:
             reply_worker.start()
-        threading.Thread(target=_stt_load_thread, name="stt-load", daemon=True).start()
+        load_thread = threading.Thread(target=_stt_load_thread, name="stt-load", daemon=True)
+        load_thread.start()
         if tts is not None:
             threading.Thread(target=_tts_load_thread, name="tts-load", daemon=True).start()
         threading.Thread(
@@ -449,6 +470,7 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
     except KeyboardInterrupt:
         log.info("Ctrl+C — выход")
     finally:
+        stopping = True
         cleanup_ok = True
 
         def cleanup_stt() -> None:
@@ -461,13 +483,18 @@ def run_app(cfg: Config, *, managed: bool = False) -> int:
             if command_dispatcher is not None:
                 command_dispatcher.close()
 
+        def cleanup_load() -> None:
+            if load_thread is not None:
+                load_thread.join()
+
         for cleanup in (
-            cleanup_stt,
-            cleanup_commands,
-            cleanup_reply,
             controller.shutdown,
             recorder.close,
             listener.stop,
+            cleanup_commands,
+            cleanup_stt,
+            cleanup_load,
+            cleanup_reply,
         ):
             try:
                 cleanup()

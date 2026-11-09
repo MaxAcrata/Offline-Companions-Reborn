@@ -21,7 +21,8 @@ def test_submit_accepts_known_phrases(text, command):
     if not dispatcher.available():
         pytest.skip("martin_ai is not importable in this environment")
     assert dispatcher.submit(text) is True
-    assert dispatcher._queue.get_nowait() == text
+    job = dispatcher._queue.get_nowait()
+    assert job.phrase == text and job.command == command
     dispatcher.close()
 
 

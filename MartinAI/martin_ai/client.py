@@ -7,6 +7,7 @@ import math
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -89,7 +90,14 @@ class BridgeClient:
     Methods are synchronous. Use one client/request from one control thread.
     """
 
-    def __init__(self, token: str, *, port: int = 8765, timeout: float = 2.0) -> None:
+    def __init__(
+        self,
+        token: str,
+        *,
+        port: int = 8765,
+        timeout: float = 2.0,
+        on_http: Callable[[str, float, int | None], None] | None = None,
+    ) -> None:
         if (
             not isinstance(token, str)
             or re.fullmatch(r"[0-9a-fA-F]{64}", token) is None
@@ -101,6 +109,7 @@ class BridgeClient:
         self._token = token
         self.port = port
         self.timeout = timeout
+        self._on_http = on_http
 
     def _request(
         self,
@@ -121,6 +130,8 @@ class BridgeClient:
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.port, timeout=self.timeout if timeout is None else timeout
         )
+        started = time.monotonic()
+        status = None
         try:
             connection.request(method, path, body=payload, headers=headers)
             response = connection.getresponse()
@@ -170,6 +181,12 @@ class BridgeClient:
             raise ServerUnavailable() from None
         finally:
             connection.close()
+            if self._on_http is not None:
+                try:
+                    self._on_http(method, (time.monotonic() - started) * 1000, status)
+                except Exception:
+                    # Disable broken metrics without changing the transport result.
+                    self._on_http = None
 
     @staticmethod
     def _session(snapshot: JsonObject) -> tuple[int, str] | None:

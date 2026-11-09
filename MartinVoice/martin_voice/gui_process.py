@@ -19,6 +19,7 @@ from martin_voice.audio_input import DeviceInfo
 from martin_voice.config import load_config
 from martin_voice.gui_devices import resolve
 from martin_voice.gui_settings import load_preferences, save_preferences
+from martin_voice.voice_events import PREFIX
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SETTINGS = BASE_DIR / "gui_config.json"
@@ -121,6 +122,15 @@ class VoiceSession:
     def _read_output(self, process: subprocess.Popen) -> None:
         for line in process.stdout:
             line = line.rstrip()
+            if line.startswith(PREFIX):
+                try:
+                    event = json.loads(line[len(PREFIX) :])
+                    if not isinstance(event, dict) or event.get("v") != 1:
+                        raise ValueError
+                    self.emit("voice", json.dumps(event, ensure_ascii=False))
+                except (ValueError, TypeError):
+                    self.emit("log", "Нечитаемое диагностическое событие пропущено.")
+                continue
             self.emit("log", line)
             if (
                 line == "[CONTROL] stt-ready"
@@ -128,7 +138,7 @@ class VoiceSession:
                 and not self._fault.is_set()
             ):
                 self.emit("state", "работает")
-            elif "ERROR" in line or "STT отключён" in line:
+            elif "STT отключён" in line or ("ERROR" in line and "command-dispatch" not in line):
                 self._fault.set()
                 self.emit("state", "ошибка")
         process.stdout.close()

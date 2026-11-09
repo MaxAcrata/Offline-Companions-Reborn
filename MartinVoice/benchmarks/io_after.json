@@ -1,0 +1,36 @@
+{
+  "kind": "real isolated loopback HTTP; synthetic 20ms POST/500ms observation; not game",
+  "baseline": false,
+  "post_http_ms": [
+    21.13439999993716,
+    21.788600000945735
+  ],
+  "second_post_ms": 27.112299998407252,
+  "post_gap_ms": 23.859899998569745,
+  "terminal_received_ms": [
+    535.4631999998674,
+    1047.2589999990305
+  ],
+  "capture": {
+    "device": "MAJOR III/MME",
+    "prepare_ms": 13.537499999074498,
+    "tail_ms": 120,
+    "rows": [
+      {
+        "start_ms": 1.2117999995098216,
+        "finalize_ms": 129.55610000062734,
+        "frames": 21216
+      },
+      {
+        "start_ms": 1.071699998647091,
+        "finalize_ms": 136.32310000139114,
+        "frames": 21008
+      },
+      {
+        "start_ms": 1.3339000015548663,
+        "finalize_ms": 130.1831000000675,
+        "frames": 21216
+      }
+    ]
+  }
+}

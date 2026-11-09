@@ -112,7 +112,9 @@ class SpeechTranscriber:
         download_root: Path | None = None,
         local_files_only: bool = False,
         model_factory: Callable[..., object] | None = None,
+        language: str | None = None,
     ) -> None:
+        self._language = language
         self._model_size = model_size
         self._device = device
         self._compute_type = compute_type
@@ -185,8 +187,13 @@ class SpeechTranscriber:
         try:
             segments_iter, info = self._model.transcribe(
                 str(wav_path),
-                language=None,  # автоопределение
+                language=self._language,
                 log_progress=False,
+                **(
+                    {"task": "transcribe", "temperature": 0, "condition_on_previous_text": False}
+                    if self._language == "ru"
+                    else {}
+                ),
             )
             segments = list(segments_iter)
         except TranscriberError:

@@ -1,0 +1,25 @@
+{
+  "note": "unlabelled archived audio; no ground truth or game requests",
+  "rows": [
+    {
+      "wav": "rec_20261109_213721_898513_0001.wav",
+      "command": "follow_player",
+      "stt_s": 1.1560000000008586
+    },
+    {
+      "wav": "rec_20261109_213752_428298_0002.wav",
+      "command": "follow_player",
+      "stt_s": 1.0939999999991414
+    },
+    {
+      "wav": "rec_20261109_213811_085352_0003.wav",
+      "command": null,
+      "stt_s": 1.3279999999995198
+    },
+    {
+      "wav": "rec_20261109_213839_237354_0004.wav",
+      "command": "gather_wood",
+      "stt_s": 1.3590000000003783
+    }
+  ]
+}

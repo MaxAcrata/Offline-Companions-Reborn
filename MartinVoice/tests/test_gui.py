@@ -200,7 +200,7 @@ def test_bridge_error_is_visible_and_secret_redacted():
     process.stdout = io.StringIO("ERROR command-dispatch: bridge-secret connection refused\n")
     session._read_output(process)
     events = drain(session)
-    assert ("state", "ошибка") in events
+    assert ("state", "ошибка") not in events
     assert all("bridge-secret" not in value for _, value in events)
 
 
@@ -255,7 +255,7 @@ def test_bluetooth_loss_requests_graceful_quit(fake_child, monkeypatch):
     assert any("Микрофон отключён" in value for _, value in events)
 
 
-def test_bridge_absent_is_nonfatal_and_does_not_log_token(monkeypatch, caplog):
+def test_bridge_absent_is_nonfatal_and_does_not_log_token(monkeypatch, caplog, capsys):
     import socket
 
     from martin_voice.command_dispatch import CommandDispatcher
@@ -268,6 +268,8 @@ def test_bridge_absent_is_nonfatal_and_does_not_log_token(monkeypatch, caplog):
         dispatcher = CommandDispatcher(
             port=reserved.getsockname()[1], token_env="GUI_TEST_BRIDGE_TOKEN", timeout=0.1
         )
-        dispatcher._dispatch("Мартин, за мной")
-    assert "failed" in caplog.text
-    assert token not in caplog.text
+        assert dispatcher.submit("Мартин, за мной")
+        dispatcher._dispatch(dispatcher._queue.get_nowait())
+    output = capsys.readouterr().out
+    assert '"stage": "unknown"' in output
+    assert token not in caplog.text + output

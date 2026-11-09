@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Protocol
 
 from martin_voice.audio_input import AudioStream, MicStream
+from martin_voice.voice_events import emit
 
 log = logging.getLogger(__name__)
 
@@ -277,6 +278,7 @@ class WavRecorder:
         log.info("Запись начата: %s", path)
 
     def stop(self, reason: str = "released") -> Path | None:
+        started = time.monotonic()
         writer = self._writer
         if writer is None:
             return None
@@ -302,6 +304,13 @@ class WavRecorder:
         path = writer.path
         duration = frames / self._samplerate
         log.info("Запись завершена: %s (%.2f с, %d кадров)", path, duration, frames)
+        emit(
+            "recorded",
+            path.name,
+            finalize_ms=(time.monotonic() - started) * 1000,
+            audio_ms=duration * 1000,
+            reason=reason,
+        )
         if stream_error is not None:
             raise RuntimeError(f"Ошибка освобождения микрофона: {stream_error}") from stream_error
         return path

@@ -1,0 +1,12 @@
+{
+  "before": {
+    "microphone_close_ms": 401.82350000031875,
+    "total_cleanup_ms": 401.9420999993599,
+    "controlled_stt_shutdown_ms": 400
+  },
+  "after": {
+    "microphone_close_ms": 0.9545999982947251,
+    "total_cleanup_ms": 401.34779999971215,
+    "controlled_stt_shutdown_ms": 400
+  }
+}
