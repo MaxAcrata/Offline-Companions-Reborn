@@ -52,7 +52,7 @@ try {
     $llamaArgs = @('-m', ('"' + $modelFile + '"'), '--host', '127.0.0.1', '--port', "$LlmPort",
                    '-c', '4096', '-ngl', "$GpuLayers", '--parallel', '1')
     $llamaProcess = Start-Process -FilePath $llamaExe -ArgumentList $llamaArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtime 'llama.stdout.log') -RedirectStandardError (Join-Path $runtime 'llama.stderr.log')
-    $chasmProcess = Start-Process -FilePath $chasmExe -WorkingDirectory $sourceRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtime 'chasm.stdout.log') -RedirectStandardError (Join-Path $runtime 'chasm.stderr.log')
+    $chasmProcess = Start-Process -FilePath $chasmExe -WorkingDirectory $runtime -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtime 'chasm.stdout.log') -RedirectStandardError (Join-Path $runtime 'chasm.stderr.log')
     Write-Host "Runtime: $runtime"
     Write-Host "In another PowerShell, cd to: $project"
     Write-Host "Set MARTINBRIDGE_TOKEN in that shell, then:"

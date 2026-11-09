@@ -1,0 +1,12 @@
+{
+  "task_id": "CHASM-BRIDGE-02",
+  "mode": "manual",
+  "developer": "codex",
+  "reviewer": "mimo",
+  "stage": "awaiting_user",
+  "review_cycle": 1,
+  "max_review_cycles": 1,
+  "handoff_revision": 1,
+  "handoff_git_ref": "11e2084",
+  "last_verdict": "NOT READY (11e2084); developer fixes applied, no second audit; live runtime incomplete"
+}

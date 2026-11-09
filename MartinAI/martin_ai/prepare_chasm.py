@@ -8,9 +8,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from .chasm_text import PROFILE
-
-CHASM_SHA = "d740b9742869e436576d93180f7b5886afdfa9db"
+from .chasm_text import CHASM_SHA, PROFILE
 
 
 def chunk(kind: bytes, data: bytes) -> bytes:

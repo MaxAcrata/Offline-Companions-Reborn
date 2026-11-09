@@ -124,13 +124,24 @@ $py = 'D:\Projects\Offline-Companions-Reborn\MartinVoice\.venv\Scripts\python.ex
 
 ## Результат разработки
 
-На 10.11.2026: 249 тестов MartinAI проходят, включая 36 новых случаев адаптера;
+На 10.11.2026: 258 тестов MartinAI проходят, включая 45 новых случаев адаптера;
 ruff check/format и bandit проходят, PowerShell parser — PASS. HTTP-ответы Chasm
 и Bridge подставные. Наличие данных в prompt подтверждено тестами, качество
 реплик модели — нет. На машине не найдены запущенные Chasm/LLM/Valheim и готовые
 модели; Rust toolchain отсутствует. Запрос GitHub latest release вернул 404.
 Поэтому живой end-to-end результат пока **не подтверждён**. Модели/системные
 toolchains не скачивались, активные игровые компоненты не изменялись.
+
+Дополнительно прошёл smoke консольного subprocess через два настоящих loopback
+HTTP-сервера с подставными данными: 10 HTTP-запросов, 0 POST `/v1/commands`.
+Это проверка транспорта Windows, не настоящей LLM или игры.
+
+Единственный MiMo review коммита `11e2084`: **NOT READY**. Исправлены обнаруженные
+malformed-response crash и широкая проверка маршрутов; добавлены 9 регрессий.
+Также Chasm CWD перенесён в runtime, проверяется SHA manifest, presence явно
+включает player. Повторного аудита нет; исправления проверены разработчиком.
+Исходный вердикт MiMo не заменяется собственным одобрением. Полный текст и
+разбор замечаний: `.ai-workflow/REVIEW.md`, `.ai-workflow/HANDOFF.md`.
 
 Добавленные файлы: `martin_ai/chasm_text.py`, `martin_ai/prepare_chasm.py`,
 `tests/test_chasm_text.py`, этот README, `Start-ChasmText.ps1`, `profile.json`,

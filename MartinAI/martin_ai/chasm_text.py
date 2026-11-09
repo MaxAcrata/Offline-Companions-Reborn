@@ -6,6 +6,7 @@ import http.client
 import json
 import math
 import os
+import re
 import sys
 import time
 import uuid
@@ -17,7 +18,12 @@ from .client import BridgeClient, _reject_constant, _strict_object
 from .errors import MartinAIError
 
 PROFILE = "valheim-martin-readonly"
+CHASM_SHA = "d740b9742869e436576d93180f7b5886afdfa9db"
 MAX_BYTES = 1024 * 1024
+_CHAT_ROUTE = re.compile(
+    r"/api/headless/v1/live-chats/"
+    r"martin-[0-9a-f]{24}-[0-9a-f]{32}-[0-9a-f]{32}/(?:presence|generate)"
+)
 MODES = {
     0: "Follow / следование",
     1: "GatherWood / добыча дерева",
@@ -56,7 +62,11 @@ def validate_runtime(root: Path) -> None:
             f"profiles/{PROFILE}/profile.json",
             f"profiles/{PROFILE}/characters/Martin.png",
         }
-        if manifest["profile"] != PROFILE or set(manifest["sha256"]) != required:
+        if (
+            manifest["profile"] != PROFILE
+            or manifest["chasm_sha"] != CHASM_SHA
+            or set(manifest["sha256"]) != required
+        ):
             raise ValueError
         for name, digest in manifest["sha256"].items():
             path = root / name
@@ -95,10 +105,9 @@ class ChasmClient:
         # This client can only create a scene, update presence and generate text.
         if not (method == "GET" and path == "/health") and not (
             method == "POST"
-            and path.startswith("/api/headless/v1/live-chats")
             and (
                 path == "/api/headless/v1/live-chats"
-                or path.endswith(("/presence", "/generate"))
+                or _CHAT_ROUTE.fullmatch(path) is not None
             )
         ):
             raise fail("route_denied", "Route is outside the text-only contract.")
@@ -268,6 +277,13 @@ class TextDialogue:
                     "replace": True,
                     "participants": [
                         {
+                            "participantId": "player",
+                            "type": "player",
+                            "name": "Игрок (консоль)",
+                            "present": True,
+                            "audible": True,
+                        },
+                        {
                             "participantId": "npc:martin",
                             "type": "npc",
                             "characterId": "Martin",
@@ -275,7 +291,7 @@ class TextDialogue:
                             "present": True,
                             "audible": True,
                             "metadata": {"source": "console-test"},
-                        }
+                        },
                     ],
                 },
             )
@@ -300,9 +316,14 @@ class TextDialogue:
             final_identity, _ = self.current()
             if final_identity != identity:
                 raise fail("session_changed", "Сессия изменилась; ответ отброшен.")
-            if result.get("speaker", {}).get("characterId") != "Martin":
+            speaker, message = result.get("speaker"), result.get("message")
+            if not isinstance(speaker, dict) or not isinstance(message, dict):
+                raise fail(
+                    "chasm_protocol", "Invalid speaker/message; reply discarded."
+                )
+            if speaker.get("characterId") != "Martin":
                 raise fail("chasm_protocol", "Unexpected speaker; reply discarded.")
-            answer = result.get("message", {}).get("content")
+            answer = message.get("content")
             if not isinstance(answer, str) or not answer.strip() or len(answer) > 16000:
                 raise fail("chasm_protocol", "Chasm returned no valid reply.")
             return answer

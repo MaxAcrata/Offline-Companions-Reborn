@@ -249,6 +249,44 @@ def test_route_deny(runtime):
         ChasmClient(runtime).request("POST", "/v1/commands", {})
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "/x/../../v1/commands/generate",
+        "/../generate",
+        "evil/generate",
+        "/martin-%2e%2e/generate",
+        "/x/generate?command=attack",
+    ],
+)
+def test_noncanonical_routes_denied(runtime, suffix):
+    with pytest.raises(MartinAIError, match="outside"):
+        ChasmClient(runtime).request("POST", "/api/headless/v1/live-chats" + suffix)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("speaker", None),
+        ("speaker", []),
+        ("message", None),
+        ("message", "oops"),
+    ],
+)
+def test_malformed_turn_fails_cleanly(
+    wire, token, health, state, runtime, field, value
+):
+    add_turn(wire, health, state, runtime)
+    response = wire.pending[7]
+    body = json.loads(response.read.return_value)
+    body[field] = value
+    response.read.return_value = json.dumps(body).encode()
+    dialogue = TextDialogue(BridgeClient(token), ChasmClient(runtime))
+    with pytest.raises(MartinAIError, match="Invalid speaker/message"):
+        dialogue.ask("Привет")
+    assert dialogue.chat is None
+
+
 def test_new_process_identity(health, state):
     a, b = TextDialogue(Mock(), Mock()), TextDialogue(Mock(), Mock())
     assert a.run_id != b.run_id
