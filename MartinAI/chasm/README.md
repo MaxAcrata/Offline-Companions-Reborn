@@ -124,7 +124,7 @@ $py = 'D:\Projects\Offline-Companions-Reborn\MartinVoice\.venv\Scripts\python.ex
 
 ## Результат разработки
 
-На 10.11.2026: 258 тестов MartinAI проходят, включая 45 новых случаев адаптера;
+На 10.11.2026: 259 тестов MartinAI проходят, включая 46 новых случаев адаптера;
 ruff check/format и bandit проходят, PowerShell parser — PASS. HTTP-ответы Chasm
 и Bridge подставные. Наличие данных в prompt подтверждено тестами, качество
 реплик модели — нет. На машине не найдены запущенные Chasm/LLM/Valheim и готовые

@@ -47,7 +47,7 @@ for fixes. No second review/audit was requested or performed.
   block. Other nits are residual, not game-command escape routes. Port bind
   preflight is not a lock; runtime health root validation fails closed.
 
-Final checks: 258 pytest passed (45 new cases), ruff check/format pass, bandit
+Final checks: 259 pytest passed (46 new cases), ruff check/format pass, bandit
 pass, PowerShell parser pass. Real loopback subprocess smoke with fake HTTP
 servers also passed (10 requests, zero command POSTs); this preceded local fixes
 and is not counted as Valheim/Chasm/model acceptance.
@@ -56,3 +56,7 @@ Live acceptance remains INCOMPLETE: no model, built Chasm, Rust/C++ toolchain or
 active game HTTP session was available. Nothing installed into the game, no
 models downloaded, no voice/actions enabled. Implementation is reproducible
 source plus launcher; do not report it as an observed working live NPC dialogue.
+
+Final Windows CLI check found CP1251 cannot print the help's Unicode arrow.
+The module entry point now explicitly configures UTF-8 stdout/stderr; a real
+subprocess regression with PYTHONIOENCODING=cp1251 covers this. No extra audit.

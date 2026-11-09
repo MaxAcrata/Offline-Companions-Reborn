@@ -1,5 +1,8 @@
 import copy
 import json
+import os
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
@@ -298,3 +301,16 @@ def test_new_process_identity(health, state):
 def test_empty_once_returns_error(monkeypatch, token, runtime):
     monkeypatch.setenv("MARTINBRIDGE_TOKEN", token)
     assert main(["--runtime-dir", str(runtime), "--once", " "]) == 1
+
+
+def test_windows_redirected_console_is_utf8():
+    env = {**os.environ, "PYTHONIOENCODING": "cp1251"}
+    result = subprocess.run(
+        [sys.executable, "-m", "martin_ai.chasm_text", "--help"],
+        capture_output=True,
+        check=False,
+        env=env,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Martin ↔ Chasm" in result.stdout.decode("utf-8")
