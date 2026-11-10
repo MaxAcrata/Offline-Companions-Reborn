@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ChasmSource = 'D:\Projects\chasm-readonly',
     [string]$ChasmBinary,
     [string]$LlamaServer,
@@ -71,7 +71,7 @@ $keys = @('CHASM_ROOT','CHASM_HOME','CHASM_DATA_ROOT','CHASM_SETTINGS','CHASM_PR
 foreach ($key in $keys) { $oldEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 $llamaProcess = $null
 $chasmProcess = $null
-$deviceCheck = $null
+. (Join-Path $PSScriptRoot 'DeviceProbe.ps1')
 Push-Location $project
 try {
     & $Python -m martin_ai.prepare_chasm $runtime --max-tokens $MaxTokens
@@ -103,10 +103,10 @@ try {
     $env:CHASM_FNV_BRIDGE = '0'
     $env:CHASM_LLM_ENDPOINT = "http://127.0.0.1:$LlmPort"
     $env:CHASM_BIND_ADDR = "127.0.0.1:$ChasmPort"
-    $deviceCheck = Start-Process -FilePath $llamaExe -ArgumentList '--list-devices' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtime 'devices.stdout.log') -RedirectStandardError (Join-Path $runtime 'devices.stderr.log')
-    if (!$deviceCheck.WaitForExit(30000)) { throw 'Таймаут проверки CUDA. Процесс проверки будет завершён.' }
-    $deviceText = (Get-Content -Raw (Join-Path $runtime 'devices.stdout.log')) + (Get-Content -Raw (Join-Path $runtime 'devices.stderr.log'))
-    if ($deviceCheck.ExitCode -ne 0 -or ($GpuLayers -gt 0 -and $deviceText -notmatch 'CUDA0')) { throw 'llama.cpp не подтвердил CUDA GPU. Проверьте DLL/драйвер. CPU fallback не включён автоматически.' }
+    $deviceProbe = Invoke-DeviceProbe -FilePath $llamaExe -ArgumentList '--list-devices' -LogDirectory $runtime
+    Write-Host "CUDA diagnostic: ExitCode=$($deviceProbe.ExitCode)"
+    Write-Host "CUDA diagnostic: CUDA0 found=$($deviceProbe.Text -match 'CUDA0')"
+    if ($deviceProbe.ExitCode -ne 0 -or ($GpuLayers -gt 0 -and $deviceProbe.Text -notmatch 'CUDA0')) { throw 'llama.cpp не подтвердил CUDA GPU. Проверьте DLL/драйвер. CPU fallback не включён автоматически.' }
     $llamaArgs = @('-m', ('"' + $modelFile + '"'), '--host', '127.0.0.1', '--port', "$LlmPort",
                    '-c', "$ContextSize", '-ngl', "$GpuLayers", '--parallel', '1', '-n', "$MaxTokens",
                    '--jinja', '--reasoning', 'off', '--chat-template-file', ('"' + (Join-Path $PSScriptRoot 'qwen35-chasm.jinja') + '"'))
@@ -125,7 +125,7 @@ try {
     while (!$chasmProcess.HasExited -and !$llamaProcess.HasExited) { Start-Sleep -Seconds 1 }
     throw 'Один из backend-процессов завершился; см. runtime-логи.'
 } finally {
-    foreach ($child in @($chasmProcess, $llamaProcess, $deviceCheck)) {
+    foreach ($child in @($chasmProcess, $llamaProcess)) {
         if ($null -ne $child -and !$child.HasExited) { Stop-Process -Id $child.Id -ErrorAction SilentlyContinue }
     }
     foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $oldEnvironment[$key], 'Process') }
