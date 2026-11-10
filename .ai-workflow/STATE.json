@@ -1,5 +1,5 @@
 {
-  "task_id": "CHASM-BRIDGE-02",
+  "task_id": "CHASM-BRIDGE-02-RUNTIME",
   "mode": "manual",
   "developer": "codex",
   "reviewer": "mimo",
@@ -7,6 +7,6 @@
   "review_cycle": 1,
   "max_review_cycles": 1,
   "handoff_revision": 1,
-  "handoff_git_ref": "11e2084",
-  "last_verdict": "NOT READY (11e2084); developer fixes applied, no second audit; live runtime incomplete"
+  "handoff_git_ref": "c87b7da05a8d2ae8805c13c2da01e09ac21ef660; base be850f4; RUNTIME_HANDOFF.md",
+  "last_verdict": "READY WITH CONDITIONS (c87b7da); 3 MEDIUM developer responses in RUNTIME_HANDOFF.md; no second audit"
 }

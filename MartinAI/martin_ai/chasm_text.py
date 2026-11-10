@@ -80,7 +80,7 @@ def validate_runtime(root: Path) -> None:
         ):
             # No game integration state is needed by this console prototype.
             for folder in ("action-books", "action-catalogs", "quest-books"):
-                if any((base / folder).glob("*.json")):
+                if any((base / folder).rglob("*.json")):
                     raise ValueError
         settings = load_json(root / "chasm.settings.json")
         if settings["profile"] != PROFILE or settings["llm"]["provider"] != "local":

@@ -129,6 +129,21 @@ def test_runtime_rejects_tampered_settings_and_books(runtime):
         validate_runtime(runtime)
 
 
+@pytest.mark.parametrize("folder", ["action-books", "action-catalogs", "quest-books"])
+@pytest.mark.parametrize("base", ["profile", "global"])
+def test_runtime_rejects_nested_books(runtime, folder, base):
+    headless = (
+        runtime / "profiles/valheim-martin-readonly/headless"
+        if base == "profile"
+        else runtime / "data/headless"
+    )
+    nested = headless / folder / "sub"
+    nested.mkdir()
+    (nested / "book.json").write_text("{}")
+    with pytest.raises(MartinAIError, match="fresh runtime"):
+        validate_runtime(runtime)
+
+
 def add_state(wire, health, state):
     wire.add(health)
     wire.add(state)
