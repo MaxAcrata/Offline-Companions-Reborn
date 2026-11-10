@@ -1,0 +1,32 @@
+{
+  "chasm_commit": "d740b9742869e436576d93180f7b5886afdfa9db",
+  "chasm_portable_exe_sha256": "706816f6a983c7624c9b6cb87a2fa80d83a8fda26ba1a4cc475ac271f47ae2e0",
+  "llama_version": "b12110",
+  "model_revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+  "assets": [
+    {
+      "name": "Qwen3.5-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf?download=true",
+      "bytes": 2740937888,
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+    },
+    {
+      "name": "llama-b12110-bin-win-cuda-12.4-x64.zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-cuda-12.4-x64.zip",
+      "bytes": 287014657,
+      "sha256": "1ce755bc3a061889234048f88e33328e17971eaad73c4666cfeb26026b317fee"
+    },
+    {
+      "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/cudart-llama-bin-win-cuda-12.4-x64.zip",
+      "bytes": 391443627,
+      "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+    },
+    {
+      "name": "chasm-nightly-x64-setup.exe",
+      "url": "https://github.com/chasmlol/chasm/releases/download/nightly/chasm-nightly-x64-setup.exe",
+      "bytes": 12439555,
+      "sha256": "0a3ba6b2895525e4dc66b75af3f0a32a348b1a900ab85f4b7fc79903937e91d3"
+    }
+  ]
+}

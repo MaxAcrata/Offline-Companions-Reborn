@@ -8,5 +8,6 @@ htmlcov/
 .env.*
 *.log
 .chasm-runs/
+.runtime-tools/
 .pytest-tmp*/
 chasm-test-*.txt

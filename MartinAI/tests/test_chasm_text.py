@@ -1,9 +1,11 @@
 import copy
+import hashlib
 import json
 import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -314,3 +316,60 @@ def test_windows_redirected_console_is_utf8():
     )
     assert result.returncode == 0, result.stderr
     assert "Martin ↔ Chasm" in result.stdout.decode("utf-8")
+
+
+def test_qwen_compatibility_retains_original_model_template():
+    template = (
+        Path(__file__).resolve().parents[1] / "chasm" / "qwen35-chasm.jinja"
+    ).read_text(encoding="utf-8")
+    original = template[template.index("{%- set image_count = namespace(value=0) %}") :]
+    assert hashlib.sha256(original.encode()).hexdigest() == (
+        "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
+    )
+
+
+@pytest.mark.parametrize("limit", [16, 128, 384, 1024])
+def test_profile_generation_limit(tmp_path, limit):
+    root = tmp_path / "runtime"
+    prepare(root, limit)
+    validate_runtime(root)
+    settings = json.loads((root / "chasm.settings.json").read_text())
+    assert settings["llm"]["sampling"]["max_tokens"] == limit
+    assert settings["llm"]["provider"] == "local"
+    assert settings["retrieval"]["enabled"] is False
+    assert settings["movement"]["enabled"] is False
+    assert all(not value for value in settings["self_improvement"].values())
+
+
+@pytest.mark.parametrize("limit", [True, 0, -1, 1025, "384"])
+def test_bad_generation_limit_does_not_create_runtime(tmp_path, limit):
+    root = tmp_path / "runtime"
+    with pytest.raises(ValueError):
+        prepare(root, limit)
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("failure", [TimeoutError(), ConnectionResetError()])
+def test_generate_network_failure_resets_without_retry(
+    wire, token, health, state, runtime, failure
+):
+    add_turn(wire, health, state, runtime)
+    wire.pending[7] = failure
+    dialogue = TextDialogue(BridgeClient(token), ChasmClient(runtime))
+    with pytest.raises(MartinAIError, match="unavailable"):
+        dialogue.ask("Привет")
+    assert dialogue.chat is None
+    assert len(wire.requests("POST")) == 3
+
+
+@pytest.mark.parametrize("status", [500, 503, 504])
+def test_llm_error_through_chasm_is_isolated(
+    wire, token, health, state, runtime, status
+):
+    add_turn(wire, health, state, runtime)
+    wire.pending[7].status = status
+    dialogue = TextDialogue(BridgeClient(token), ChasmClient(runtime))
+    with pytest.raises(MartinAIError, match=f"HTTP {status}"):
+        dialogue.ask("Привет")
+    assert dialogue.chat is None
+    assert len(wire.requests("POST")) == 3

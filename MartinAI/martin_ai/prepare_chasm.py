@@ -20,7 +20,9 @@ def chunk(kind: bytes, data: bytes) -> bytes:
     )
 
 
-def prepare(root: Path) -> None:
+def prepare(root: Path, max_tokens: int = 384) -> None:
+    if type(max_tokens) is not int or not 16 <= max_tokens <= 1024:
+        raise ValueError("max_tokens must be 16..1024")
     # Never reuse a directory: old schedules, memory or profiles may be unsafe.
     root.mkdir(parents=True, exist_ok=False)
     source = Path(__file__).resolve().parents[1] / "chasm" / "profiles" / PROFILE
@@ -59,7 +61,7 @@ def prepare(root: Path) -> None:
             "provider": "local",
             "orchestrator_enabled": False,
             "orchestrator_max_speakers": 1,
-            "sampling": {"temperature": 0.2, "max_tokens": 384},
+            "sampling": {"temperature": 0.2, "max_tokens": max_tokens},
         },
         "retrieval": {"enabled": False},
         "movement": {"enabled": False, "offscreen_simulation": False},
@@ -94,8 +96,9 @@ def prepare(root: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime_dir", type=Path)
+    parser.add_argument("--max-tokens", type=int, default=384)
     args = parser.parse_args()
-    prepare(args.runtime_dir.resolve())
+    prepare(args.runtime_dir.resolve(), args.max_tokens)
     print(args.runtime_dir.resolve())
 
 
