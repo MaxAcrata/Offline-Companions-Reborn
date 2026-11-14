@@ -11,3 +11,6 @@ htmlcov/
 .runtime-tools/
 .pytest-tmp*/
 chasm-test-*.txt
+
+# Stage A private identities, cards and histories
+.chasm-memory-a/
