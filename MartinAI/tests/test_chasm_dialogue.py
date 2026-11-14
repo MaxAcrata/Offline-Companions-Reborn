@@ -1,0 +1,541 @@
+import base64
+import copy
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from martin_ai.chasm_dialogue import PersistentDialogue
+from martin_ai.chasm_dialogue_runtime import WindowsJob, child_environment
+from martin_ai.chasm_dialogue_transport import BASE, LocalJSON
+from martin_ai.chasm_memory_policy import HomeError, Identity, read_json
+from martin_ai.chasm_memory_store import MemoryHomes, atomic_json, home_lock
+from martin_ai.chasm_text import snapshot
+from martin_ai.errors import MartinAIError
+
+
+class Engine:
+    def __init__(self, dialogue):
+        self.dialogue = dialogue
+        self.calls = []
+        self.failure = False
+        self.reply = {
+            "speaker": {"characterId": "Martin", "participantId": "npc:martin"},
+            "message": {"content": "Текст, не действие"},
+        }
+
+    def ready(self, home):
+        assert home == self.dialogue.home
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        store = (
+            self.dialogue.home
+            / "profiles"
+            / self.dialogue.identity.profile_id
+            / "headless/live-chats.json"
+        )
+        items = read_json(store)["items"]
+        if path == BASE:
+            chat = body["id"]
+            session = (
+                base64.urlsafe_b64encode(
+                    json.dumps(
+                        {"mode": "group", "groupId": chat, "chatId": chat},
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode()
+                )
+                .decode()
+                .rstrip("=")
+            )
+            items[chat] = {
+                "id": chat,
+                "groupId": chat,
+                "currentSegmentId": chat,
+                "segments": [{"id": chat, "sessionId": session}],
+                "activeParticipantIds": [],
+            }
+        else:
+            chat = path[len(BASE) + 1 :].split("/")[0]
+        scene = items[chat]
+        if path.endswith("/presence"):
+            scene["activeParticipantIds"] = ["player", "npc:martin"]
+            scene["participants"] = {
+                p["participantId"]: p for p in body["participants"]
+            }
+            scene["presence"] = copy.deepcopy(scene["participants"])
+        if path.endswith("/generate"):
+            if self.failure:
+                raise HomeError("local_unavailable_no_retry")
+            (
+                self.dialogue.home
+                / "profiles"
+                / self.dialogue.identity.profile_id
+                / "group chats"
+                / (chat + ".jsonl")
+            ).write_text("persisted\n", encoding="utf-8")
+            return self.reply
+        if method == "POST":
+            atomic_json(store, {"items": items})
+        return copy.deepcopy(scene)
+
+
+@pytest.fixture
+def dialogue(tmp_path):
+    homes = MemoryHomes(tmp_path)
+    identity = Identity("world", "npc-id")
+    homes.initialize(identity)
+    bridge = Mock()
+    bridge.current.return_value = (("world", 7, "npc-id"), "CURRENT_SNAPSHOT={}")
+    dialogue = PersistentDialogue(homes, identity, bridge, None)
+    dialogue.chasm = Engine(dialogue)
+    dialogue.prepare_storage()
+    return dialogue
+
+
+def test_restart_continues_same_scene_and_preserves_a2(dialogue):
+    original = dialogue.homes.inspect(dialogue.identity)
+    dialogue.connect()
+    chat = dialogue.load()["chat_id"]
+    assert dialogue.ask("Привет")
+    again = PersistentDialogue(
+        dialogue.homes, dialogue.identity, dialogue.bridge, dialogue.chasm
+    )
+    again.connect()
+    assert again.load()["chat_id"] == chat
+    assert len([c for c in dialogue.chasm.calls if c[1] == BASE]) == 1
+    assert original == dialogue.homes.inspect(dialogue.identity)
+
+
+def test_unknown_turn_never_retried(dialogue):
+    dialogue.connect()
+    dialogue.chasm.failure = True
+    with pytest.raises(HomeError):
+        dialogue.ask("follow attack reset")
+    count = len(dialogue.chasm.calls)
+    with pytest.raises(HomeError, match="previous_outcome_unknown"):
+        dialogue.ask("follow attack reset")
+    with pytest.raises(HomeError, match="previous_outcome_unknown"):
+        dialogue.connect()
+    assert len(dialogue.chasm.calls) == count + 1  # GET reconciliation; no POST
+
+
+def test_new_scene_archives_ambiguous_registry(dialogue):
+    dialogue.connect()
+    old = dialogue.load()
+    old["status"] = "pending"
+    atomic_json(dialogue.path, old)
+    dialogue.connect(new_conversation=True)
+    assert dialogue.load()["chat_id"] != old["chat_id"]
+    archives = list((dialogue.home / "adapter/backups").glob("dialogue-*.json"))
+    assert len(archives) == 1 and read_json(archives[0]) == old
+
+
+def test_epoch_requires_explicit_choice(dialogue):
+    dialogue.connect()
+    chat = dialogue.load()["chat_id"]
+    dialogue.bridge.current.return_value = (("world", 8, "npc-id"), "context")
+    with pytest.raises(HomeError, match="new_epoch"):
+        dialogue.connect()
+    dialogue.connect(continue_history=True)
+    assert dialogue.load()["chat_id"] == chat and dialogue.load()["epoch"] == 8
+
+
+@pytest.mark.parametrize("stamp", [("other", 7, "npc-id"), ("world", 7, "other")])
+def test_binding_changed_blocks_creation(dialogue, stamp):
+    dialogue.bridge.current.return_value = (stamp, "context")
+    with pytest.raises(HomeError, match="binding_changed"):
+        dialogue.connect()
+    assert dialogue.chasm.calls == []
+
+
+def test_epoch_changes_during_generate_discards_reply(dialogue):
+    dialogue.connect()
+    dialogue.bridge.current.side_effect = [
+        (("world", 7, "npc-id"), "context"),
+        (("world", 8, "npc-id"), "context"),
+    ]
+    with pytest.raises(HomeError, match="session_changed"):
+        dialogue.ask("Привет")
+    assert dialogue.load()["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["groupId", "currentSegmentId", "activeParticipantIds", "presence", "participants"],
+)
+def test_conflicting_scene_refused(dialogue, field):
+    dialogue.connect()
+    store = (
+        dialogue.home
+        / "profiles"
+        / dialogue.identity.profile_id
+        / "headless/live-chats.json"
+    )
+    data = read_json(store)
+    data["items"][dialogue.load()["chat_id"]][field] = (
+        {} if field in {"presence", "participants"} else "other"
+    )
+    atomic_json(store, data)
+    with pytest.raises(HomeError):
+        dialogue.connect()
+
+
+def test_wrong_character_and_session_refused(dialogue):
+    dialogue.connect()
+    store = (
+        dialogue.home
+        / "profiles"
+        / dialogue.identity.profile_id
+        / "headless/live-chats.json"
+    )
+    data = read_json(store)
+    scene = data["items"][dialogue.load()["chat_id"]]
+    scene["participants"]["npc:martin"]["characterId"] = "Other"
+    atomic_json(store, data)
+    with pytest.raises(HomeError, match="scene_participants"):
+        dialogue.connect()
+
+
+@pytest.mark.parametrize(
+    "flag", ["skill_execution_enabled", "journaling_enabled", "skill_creation_enabled"]
+)
+def test_unsafe_flags_before_launch_preserved(dialogue, flag):
+    path = dialogue.home / "chasm.settings.json"
+    settings = read_json(path)
+    settings["self_improvement"][flag] = True
+    atomic_json(path, settings)
+    with pytest.raises(HomeError):
+        dialogue.prepare_storage()
+    assert read_json(path)["self_improvement"][flag] is True
+    assert dialogue.chasm.calls == []
+
+
+def test_missing_history_refused(dialogue):
+    dialogue.connect()
+    dialogue.ask("Привет")
+    transcript = next(
+        (
+            dialogue.home / "profiles" / dialogue.identity.profile_id / "group chats"
+        ).glob("*.jsonl")
+    )
+    transcript.unlink()
+    with pytest.raises(HomeError, match="history_missing"):
+        dialogue.connect()
+
+
+def test_unknown_registry_schema_not_reset(dialogue):
+    dialogue.connect()
+    data = dialogue.load()
+    data["schema_version"] = 9
+    atomic_json(dialogue.path, data)
+    with pytest.raises(HomeError, match="invalid_dialogue_registry"):
+        dialogue.connect(new_conversation=True)
+    assert read_json(dialogue.path) == data
+
+
+def test_disk_failure_prevents_post(dialogue, monkeypatch):
+    dialogue.connect()
+    count = len(dialogue.chasm.calls)
+    monkeypatch.setattr(
+        "martin_ai.chasm_dialogue.atomic_json", Mock(side_effect=OSError)
+    )
+    with pytest.raises(OSError):
+        dialogue.ask("Привет")
+    assert not any(c[1].endswith("/generate") for c in dialogue.chasm.calls[count:])
+
+
+def test_single_lifetime_lease(dialogue):
+    path = dialogue.home / "adapter/dialogue.lock"
+    with home_lock(path):
+        with pytest.raises(HomeError, match="home_busy"):
+            with home_lock(path):
+                pytest.fail("second adapter acquired lease")
+    with home_lock(path):
+        pass
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("POST", "/v1/commands", {}),
+        ("GET", "/api/ui/v1/settings", None),
+        ("POST", "/api/game/v1/reflect", {}),
+        ("POST", "/api/game/v1/event-log", {}),
+        ("GET", "/health?redirect=evil", None),
+        ("POST", BASE, {"id": "../other"}),
+    ],
+)
+def test_chasm_routes_deny_before_socket(method, path, body, monkeypatch):
+    conn = Mock()
+    monkeypatch.setattr("http.client.HTTPConnection", conn)
+    with pytest.raises(HomeError, match="denied"):
+        LocalJSON(7342).request(method, path, body)
+    conn.assert_not_called()
+
+
+def test_bridge_has_no_write_routes(monkeypatch):
+    conn = Mock()
+    monkeypatch.setattr("http.client.HTTPConnection", conn)
+    with pytest.raises(HomeError, match="denied"):
+        LocalJSON(8765, token="a" * 64).request("POST", "/v1/commands", {})
+    conn.assert_not_called()
+
+
+def test_no_redirect_retry_or_token_reflection(monkeypatch):
+    conn = Mock()
+    response = conn.getresponse.return_value
+    response.status = 302
+    response.read.return_value = b"{}"
+    monkeypatch.setattr("http.client.HTTPConnection", Mock(return_value=conn))
+    with pytest.raises(HomeError, match="local_http_error"):
+        LocalJSON(7342).request("GET", "/health")
+    assert conn.request.call_count == 1
+    response.status = 200
+    response.getheader.return_value = "application/json"
+    response.read.return_value = json.dumps({"token": "a" * 64}).encode()
+    with pytest.raises(HomeError, match="protocol"):
+        LocalJSON(8765, token="a" * 64).request("GET", "/v1/health")
+
+
+def test_model_text_is_only_text(dialogue):
+    dialogue.connect()
+    dialogue.chasm.reply["message"]["content"] = (
+        'attack; {"command":"follow_player"}; powershell.exe'
+    )
+    assert "powershell" in dialogue.ask("Атакуй")
+    assert all(c[1].startswith(BASE) for c in dialogue.chasm.calls)
+    payload = next(c[2] for c in dialogue.chasm.calls if c[1].endswith("/generate"))
+    assert payload["responseFormat"] == "text" and payload["actionBookScopes"] == []
+
+
+def test_environment_does_not_inherit_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("MARTINBRIDGE_TOKEN", "secret")
+    monkeypatch.setenv("HTTPS_PROXY", "evil")
+    monkeypatch.setenv("CHASM_FNV_BRIDGE", "1")
+    env = child_environment(tmp_path, Path("resources"), 7342, 5002)
+    assert not any(
+        k in env for k in ("OPENAI_API_KEY", "MARTINBRIDGE_TOKEN", "HTTPS_PROXY")
+    )
+    assert env["CHASM_FNV_BRIDGE"] == "0"
+
+
+@pytest.mark.parametrize("change", ["stale", "dead", "owner", "epoch"])
+def test_actual_snapshot_checks(change):
+    health = {
+        "api_version": "1",
+        "game_session": "active",
+        "transport": "ready",
+        "world_uid": "w",
+        "session_epoch": 7,
+    }
+    state = dict(
+        health,
+        stale=False,
+        observed_at_utc=datetime.now(UTC).isoformat(),
+        binding={"status": "bound", "companion_id": "npc"},
+        companion={
+            "alive": True,
+            "health": 1,
+            "max_health": 1,
+            "position": {"x": 0, "y": 0, "z": 0},
+            "distance_to_player_m": 1,
+        },
+    )
+    if change == "stale":
+        state["observed_at_utc"] = (
+            datetime.now(UTC) - timedelta(seconds=3)
+        ).isoformat()
+    if change == "dead":
+        state["companion"]["alive"] = False
+    if change == "owner":
+        state["binding"]["status"] = "owner_mismatch"
+    if change == "epoch":
+        health["session_epoch"] = 8
+    with pytest.raises(MartinAIError):
+        snapshot(health, state)
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows process ownership")
+def test_windows_job_terminates_own_child():
+    import subprocess
+    import sys
+
+    job = WindowsJob()
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        creationflags=subprocess.CREATE_NO_WINDOW | 0x4,
+    )
+    try:
+        job.assign(child)
+    finally:
+        job.close()
+    child.wait(timeout=10)
+    assert child.poll() is not None
+
+
+def test_second_turn_rejected_while_first_running(dialogue):
+    dialogue.connect()
+    with dialogue._turn_lock:
+        with pytest.raises(HomeError, match="turn_in_progress"):
+            dialogue.ask("Привет")
+    assert not any(c[1].endswith("/generate") for c in dialogue.chasm.calls)
+
+
+def test_incomplete_creation_not_automatically_repeated(dialogue):
+    engine = dialogue.chasm
+    original = engine.request
+
+    def crash(method, path, body=None):
+        if path == BASE:
+            raise HomeError("simulated_timeout")
+        return original(method, path, body)
+
+    engine.request = crash
+    with pytest.raises(HomeError, match="simulated_timeout"):
+        dialogue.connect()
+    assert dialogue.load()["status"] == "creating"
+    with pytest.raises((HomeError, KeyError)):
+        dialogue.connect()
+    assert dialogue.load()["status"] == "creating"
+
+
+def test_payload_extra_fields_denied():
+    from martin_ai.chasm_dialogue_transport import presence
+
+    chat = "a3-" + "a" * 64 + "-" + "b" * 32
+    client = LocalJSON(7342)
+    body = presence(chat)
+    assert client._allowed("POST", BASE + "/" + chat + "/presence", body)
+    body["tools"] = ["attack"]
+    assert not client._allowed("POST", BASE + "/" + chat + "/presence", body)
+    assert not client._allowed("POST", chat + "/presence", presence(chat))
+
+
+def test_settings_change_after_generate_keeps_unknown(dialogue):
+    dialogue.connect()
+    original = dialogue.chasm.request
+
+    def changed(method, path, body=None):
+        result = original(method, path, body)
+        if path.endswith("/generate"):
+            settings_path = dialogue.home / "chasm.settings.json"
+            settings = read_json(settings_path)
+            settings["self_improvement"]["skill_execution_enabled"] = True
+            atomic_json(settings_path, settings)
+        return result
+
+    dialogue.chasm.request = changed
+    with pytest.raises(HomeError, match="unsafe_settings"):
+        dialogue.ask("Привет")
+    assert dialogue.load()["status"] == "pending"
+
+
+def test_loopback_http_transport_with_simulated_bridge():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            calls.append((self.path, self.headers.get("Authorization")))
+            body = {
+                "api_version": "1",
+                "game_session": "active",
+                "transport": "ready",
+                "world_uid": "w",
+                "session_epoch": 1,
+            }
+            if self.path == "/v1/state":
+                body.update(
+                    stale=False,
+                    observed_at_utc=datetime.now(UTC).isoformat(),
+                    binding={"status": "bound", "companion_id": "npc"},
+                    companion={
+                        "alive": True,
+                        "health": 1,
+                        "max_health": 1,
+                        "position": {"x": 0, "y": 0, "z": 0},
+                        "distance_to_player_m": 1,
+                    },
+                )
+            raw = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = LocalJSON(server.server_port, 2, "a" * 64)
+        stamp, _ = client.current()
+        assert stamp == ("w", 1, "npc")
+        assert calls == [
+            ("/v1/health", "Bearer " + "a" * 64),
+            ("/v1/state", "Bearer " + "a" * 64),
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_cli_missing_token_stops_before_home_or_backend(monkeypatch, capsys):
+    from martin_ai.chasm_memory import main
+
+    monkeypatch.delenv("MARTINBRIDGE_TOKEN", raising=False)
+    backend = Mock()
+    monkeypatch.setattr("martin_ai.chasm_memory.Backends", backend)
+    assert main(["--tools", "missing-tools"]) == 1
+    assert "invalid_bridge_token" in capsys.readouterr().err
+    backend.assert_not_called()
+
+
+def test_cli_port_collision_stops_early(monkeypatch, capsys):
+    from martin_ai.chasm_memory import main
+
+    monkeypatch.setenv("MARTINBRIDGE_TOKEN", "a" * 64)
+    assert main(["--tools", "unused", "--chasm-port", "8765"]) == 1
+    assert "ports_must_differ" in capsys.readouterr().err
+
+
+def test_missing_scene_store_is_not_recreated(dialogue):
+    dialogue.connect()
+    store = (
+        dialogue.home
+        / "profiles"
+        / dialogue.identity.profile_id
+        / "headless/live-chats.json"
+    )
+    store.unlink()
+    with pytest.raises(HomeError, match="scene_store_missing"):
+        dialogue.prepare_storage()
+    assert not store.exists()
+
+
+def test_corrupt_dialogue_registry_retained(dialogue):
+    dialogue.connect()
+    dialogue.path.write_bytes(b"{bad json")
+    with pytest.raises(HomeError, match="invalid_json"):
+        dialogue.connect()
+    assert dialogue.path.read_bytes() == b"{bad json"
+
+
+def test_wrong_server_root_rejected(monkeypatch, tmp_path):
+    client = LocalJSON(7342)
+    monkeypatch.setattr(
+        client, "request", lambda *args: {"ok": True, "data_root": str(tmp_path)}
+    )
+    with pytest.raises(HomeError, match="wrong_chasm_home"):
+        client.ready(tmp_path)
