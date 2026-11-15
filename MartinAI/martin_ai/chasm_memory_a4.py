@@ -64,7 +64,7 @@ def show_fact_result(payload):
         print(labels[data["status"]] + ": " + data["key"])
 
 
-def main(argv=None):
+def main(argv=None, *, homes_factory=None, on_ready=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge-port", type=int, default=8765)
     parser.add_argument("--chasm-port", type=int, default=7342)
@@ -113,7 +113,9 @@ def main(argv=None):
         )
         stamp, _ = bridge.current()
         project = Path(__file__).resolve().parents[1]
-        homes = MemoryHomes(project)
+        homes = (
+            MemoryHomes(project) if homes_factory is None else homes_factory(project)
+        )
         identity = Identity(stamp[0], stamp[2])
         homes.initialize(identity)
         home = homes.base / identity.namespace
@@ -150,6 +152,8 @@ def main(argv=None):
                     new_conversation=args.new_conversation,
                     continue_history=args.continue_history,
                 )
+                if on_ready is not None:
+                    on_ready()
                 reflection = Reflection(dialogue)
                 if args.acknowledge_reflection:
                     reflection.acknowledge()
