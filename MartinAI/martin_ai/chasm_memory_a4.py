@@ -1,0 +1,233 @@
+"""Stage A4: manual journal reflection and bounded historical memory."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess  # nosec B404
+import sys
+import time
+from pathlib import Path
+
+from .chasm_dialogue_runtime import Backends
+from .chasm_dialogue_transport import LocalJSON
+from .chasm_facts import FactStore, fact_command
+from .chasm_memory_policy import HomeError, Identity
+from .chasm_memory_store import MemoryHomes, home_lock
+from .chasm_reflection import (
+    MemoryClient,
+    MemoryDialogue,
+    Reflection,
+    configure_journaling,
+    entries,
+)
+from .errors import MartinAIError
+
+STATUS_TEXT = {
+    "started": "запрошено",
+    "already_running": "операция уже в работе; повтор не отправлен",
+    "running": "в работе",
+    "waiting_or_unknown": "ожидание; завершение пока не подтверждено",
+    "journal_updated": "новая запись дневника подтверждена",
+    "no_entry_or_error": "обработка отмечена, новой записи нет; причина не определена",
+    "no_new_material": "нового материала нет; запрос рефлексии не отправлен",
+    "unknown": "результат неизвестен; автоматического повтора нет",
+    "acknowledged": "неопределённый результат принят пользователем",
+}
+
+
+def show_status(status):
+    print("Рефлексия:", STATUS_TEXT.get(status, status))
+
+
+def show_fact_result(payload):
+    data = json.loads(payload)
+    if "facts" in data:
+        if not data["facts"]:
+            print("Сохранённых фактов пока нет.")
+        for record in data["facts"]:
+            print(record["key"], "=", json.dumps(record["value"], ensure_ascii=False))
+    elif "value" in data:
+        print(
+            "Факт пользователя:",
+            data["key"],
+            "=",
+            json.dumps(data["value"], ensure_ascii=False),
+        )
+    else:
+        labels = {
+            "saved": "Факт сохранён",
+            "unchanged": "Этот факт уже сохранён",
+            "forgotten": "Факт удалён из активной памяти",
+        }
+        print(labels[data["status"]] + ": " + data["key"])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bridge-port", type=int, default=8765)
+    parser.add_argument("--chasm-port", type=int, default=7342)
+    parser.add_argument("--llm-port", type=int, default=5002)
+    parser.add_argument(
+        "--gpu-layers", type=int, choices=range(0, 1000), default=99, metavar="0..999"
+    )
+    parser.add_argument(
+        "--tools",
+        type=Path,
+        default=Path(
+            "D:/Projects/Offline-Companions-Reborn/"
+            "TASK CHASM-BRIDGE-01/MartinAI/.runtime-tools"
+        ),
+        help="Existing approved .runtime-tools directory",
+    )
+    parser.add_argument(
+        "--new-conversation",
+        action="store_true",
+        help="Archive registry and explicitly create a new scene",
+    )
+    parser.add_argument(
+        "--continue-history",
+        action="store_true",
+        help="Explicitly continue historical dialogue in a new epoch",
+    )
+    parser.add_argument("--enable-journaling", action="store_true")
+    parser.add_argument(
+        "--disable-memory",
+        action="store_true",
+        help="Back up and disable journaling; exit to A3 with the diary retained",
+    )
+    parser.add_argument(
+        "--acknowledge-reflection",
+        action="store_true",
+        help="Archive an unresolved reflection receipt explicitly",
+    )
+    parser.add_argument("--reflection-timeout", type=float, default=120)
+    parser.add_argument("--once")
+    args = parser.parse_args(argv)
+    try:
+        if len({args.bridge_port, args.chasm_port, args.llm_port}) != 3:
+            raise HomeError("ports_must_differ")
+        bridge = LocalJSON(
+            args.bridge_port, timeout=2, token=os.environ.get("MARTINBRIDGE_TOKEN", "")
+        )
+        stamp, _ = bridge.current()
+        project = Path(__file__).resolve().parents[1]
+        homes = MemoryHomes(project)
+        identity = Identity(stamp[0], stamp[2])
+        homes.initialize(identity)
+        home = homes.base / identity.namespace
+        with home_lock(home / "adapter/dialogue.lock"):
+            configure_journaling(
+                homes,
+                identity,
+                enable=args.enable_journaling,
+                disable=args.disable_memory,
+            )
+            if args.disable_memory:
+                print("Journaling отключён, дневник сохранён. A3 доступен.")
+                return 0
+            # Explicit one-shot fact commands need no Chasm/LLM process at all.
+            if args.once is not None and args.once.lstrip(" ").partition(" ")[0] in {
+                "/remember",
+                "/correct",
+                "/recall",
+                "/facts",
+                "/forget",
+            }:
+                fresh, _ = bridge.current()
+                if (fresh[0], fresh[2]) != (identity.world_uid, identity.companion_id):
+                    raise HomeError("binding_changed")
+                print(fact_command(FactStore(homes, identity), args.once))
+                return 0
+            chasm = MemoryClient(args.chasm_port)
+            dialogue = MemoryDialogue(homes, identity, bridge, chasm)
+            dialogue.prepare_storage()
+            with Backends(
+                project, home, args.tools, chasm, args.llm_port, args.gpu_layers
+            ).run():
+                dialogue.connect(
+                    new_conversation=args.new_conversation,
+                    continue_history=args.continue_history,
+                )
+                reflection = Reflection(dialogue)
+                if args.acknowledge_reflection:
+                    reflection.acknowledge()
+                print("A4: /reflect, /reflection-status, /journal, /quit.")
+                print("Факты: /remember, /recall, /correct, /facts, /forget.")
+                print("Дневник — сводка модели; точные факты могут быть пропущены.")
+                while True:
+                    text = args.once if args.once is not None else input("Игрок> ")
+                    if text.strip() == "/quit":
+                        return 0
+                    started = time.monotonic()
+                    try:
+                        local_fact = dialogue.fact_command(text)
+                        if local_fact is not None:
+                            show_fact_result(local_fact)
+                        elif text.strip() == "/reflect":
+                            receipt = reflection.start()
+                            show_status(receipt)
+                            if receipt == "started":
+                                show_status(
+                                    reflection.wait(
+                                        args.reflection_timeout, show_status
+                                    )
+                                )
+                            elif receipt == "already_running":
+                                print("Операция уже в работе; повтора нет.")
+                        elif text.strip() == "/reflection-status":
+                            show_status(
+                                reflection.wait(args.reflection_timeout, show_status)
+                            )
+                        elif text.strip() == "/journal":
+                            dialogue.safe()
+                            for entry in entries(
+                                chasm.request("GET", "/api/ui/v1/journals")
+                            ):
+                                print(entry["createdAt"], entry["text"])
+                        else:
+                            if text.lstrip().startswith("/"):
+                                raise HomeError("unknown_local_command")
+                            answer = dialogue.ask(text)
+                            print(
+                                f"Мартин> {answer}"
+                                f"\n[{time.monotonic() - started:.1f} s]"
+                            )
+                    except (HomeError, MartinAIError) as error:
+                        code = (
+                            error.code
+                            if isinstance(error, MartinAIError)
+                            else str(error)
+                        )
+                        print(
+                            "A4:",
+                            code,
+                            "— данные сохранены, автоматического повтора нет.",
+                        )
+                        if args.once is not None:
+                            return 1
+                    if args.once is not None:
+                        return 0
+    except (EOFError, KeyboardInterrupt):
+        print("Диалог остановлен. Ход мог сохраниться; повтора нет.")
+        return 0
+    except (HomeError, MartinAIError) as error:
+        code = error.code if isinstance(error, MartinAIError) else str(error)
+        print(
+            f"A4: {code}. Данные сохранены; автоматического повтора нет.",
+            file=sys.stderr,
+        )
+        return 1
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        print(
+            "A4: local_runtime_error. Проверьте пути/доступ; данные не сброшены.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    raise SystemExit(main())
