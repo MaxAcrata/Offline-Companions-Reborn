@@ -9,6 +9,8 @@ import sys
 import threading
 from contextlib import redirect_stderr, redirect_stdout
 
+from .ui_state import choice_for
+
 
 class Protocol:
     def __init__(self, output):
@@ -53,7 +55,7 @@ class Protocol:
         if prompt == "Игрок> ":
             self.emit("prompt", "dialogue")
         else:
-            self.emit("choice", prompt)
+            self.emit("choice", choice_for(prompt))
         line = source.readline(4097)
         if not line:
             raise EOFError
@@ -73,7 +75,7 @@ def main():
         with redirect_stdout(protocol), redirect_stderr(protocol):
             from .character_launcher import main as memory_main
 
-            return memory_main(["--memory-only"])
+            return memory_main(["--memory-only"], events=protocol.emit)
     finally:
         builtins.input = original
         protocol.flush()

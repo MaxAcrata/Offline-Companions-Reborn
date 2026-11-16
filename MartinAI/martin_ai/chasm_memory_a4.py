@@ -65,7 +65,9 @@ def show_fact_result(payload):
         print(labels[data["status"]] + ": " + data["key"])
 
 
-def main(argv=None, *, homes_factory=None, on_ready=None, speech_factory=None):
+def main(
+    argv=None, *, homes_factory=None, on_ready=None, speech_factory=None, events=None
+):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge-port", type=int, default=8765)
     parser.add_argument("--chasm-port", type=int, default=7342)
@@ -163,7 +165,17 @@ def main(argv=None, *, homes_factory=None, on_ready=None, speech_factory=None):
                     try:
                         speaker = resources.enter_context(speech_factory(dialogue))
                     except Exception:
+                        if events is not None:
+                            events("error", "speech_unavailable")
                         print("A8: озвучивание недоступно; текстовый диалог работает.")
+
+                def status_notice(status):
+                    if events is not None:
+                        events(
+                            "notice", "Рефлексия: " + STATUS_TEXT.get(status, status)
+                        )
+                    show_status(status)
+
                 reflection = Reflection(dialogue)
                 if args.acknowledge_reflection:
                     reflection.acknowledge()
@@ -184,32 +196,43 @@ def main(argv=None, *, homes_factory=None, on_ready=None, speech_factory=None):
                             continue
                         local_fact = dialogue.fact_command(text)
                         if local_fact is not None:
+                            if events is not None:
+                                events("notice", local_fact)
                             show_fact_result(local_fact)
                         elif text.strip() == "/reflect":
                             receipt = reflection.start()
-                            show_status(receipt)
+                            status_notice(receipt)
                             if receipt == "started":
-                                show_status(
+                                status_notice(
                                     reflection.wait(
-                                        args.reflection_timeout, show_status
+                                        args.reflection_timeout, status_notice
                                     )
                                 )
                             elif receipt == "already_running":
                                 print("Операция уже в работе; повтора нет.")
                         elif text.strip() == "/reflection-status":
-                            show_status(
-                                reflection.wait(args.reflection_timeout, show_status)
+                            status_notice(
+                                reflection.wait(args.reflection_timeout, status_notice)
                             )
                         elif text.strip() == "/journal":
                             dialogue.safe()
                             for entry in entries(
                                 chasm.request("GET", "/api/ui/v1/journals")
                             ):
+                                if events is not None:
+                                    events(
+                                        "notice",
+                                        entry["createdAt"] + " " + entry["text"],
+                                    )
                                 print(entry["createdAt"], entry["text"])
                         else:
                             if text.lstrip().startswith("/"):
                                 raise HomeError("unknown_local_command")
+                            if events is not None:
+                                events("phase", "thinking")
                             answer = dialogue.ask(text)
+                            if events is not None:
+                                events("answer", answer)
                             print(
                                 f"Мартин> {answer}"
                                 f"\n[{time.monotonic() - started:.1f} s]"
@@ -222,6 +245,8 @@ def main(argv=None, *, homes_factory=None, on_ready=None, speech_factory=None):
                             if isinstance(error, MartinAIError)
                             else str(error)
                         )
+                        if events is not None:
+                            events("error", code)
                         print(
                             "A4:",
                             code,
@@ -236,12 +261,16 @@ def main(argv=None, *, homes_factory=None, on_ready=None, speech_factory=None):
         return 0
     except (HomeError, MartinAIError) as error:
         code = error.code if isinstance(error, MartinAIError) else str(error)
+        if events is not None:
+            events("error", code)
         print(
             f"A4: {code}. Данные сохранены; автоматического повтора нет.",
             file=sys.stderr,
         )
         return 1
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        if events is not None:
+            events("error", "local_runtime_error")
         print(
             "A4: local_runtime_error. Проверьте пути/доступ; данные не сброшены.",
             file=sys.stderr,

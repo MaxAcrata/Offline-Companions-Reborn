@@ -283,7 +283,7 @@ ERRORS = {
 }
 
 
-def main(argv=None):
+def main(argv=None, *, events=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--memory-only", action="store_true")
     parser.add_argument("--diagnose", action="store_true")
@@ -344,11 +344,16 @@ def main(argv=None):
                 else None
             )
             speech_options = {}
+            if events is not None:
+                speech_options["events"] = events
             if not args.no_speech:
                 from .dialogue_speech import for_dialogue
 
                 speech_options["speech_factory"] = lambda dialogue: for_dialogue(
-                    project, Path(settings["voice_project"]), dialogue
+                    project,
+                    Path(settings["voice_project"]),
+                    dialogue,
+                    **({"events": events} if events is not None else {}),
                 )
             result = chasm_memory_a4.main(
                 options, homes_factory=PermanentHomes, on_ready=hook, **speech_options
@@ -357,9 +362,13 @@ def main(argv=None):
             return result
     except (HomeError, MartinAIError) as error:
         code = error.code if isinstance(error, MartinAIError) else str(error)
+        if events is not None:
+            events("error", code)
         print("A7:", ERRORS.get(code, code), file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        if events is not None:
+            events("error", "local_runtime_error")
         print(
             "A7: ошибка локального запуска; проверьте файлы/права. Данные не сброшены.",
             file=sys.stderr,

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .chasm_facts import reject_known_secrets
 from .chasm_memory_policy import HomeError
+from .ui_state import valid_choice
 
 PROJECT = Path(__file__).resolve().parents[1]
 PREFIX = "[VOICE] "
@@ -48,9 +49,18 @@ def child_environment():
     return env
 
 
+def runtime_python():
+    path = Path(sys.executable)
+    return (
+        str(path.with_name("python.exe"))
+        if path.name.lower() == "pythonw.exe"
+        else str(path)
+    )
+
+
 def probe_devices():
     result = subprocess.run(
-        [sys.executable, "-m", "martin_ai.dialogue_stt", "--probe"],
+        [runtime_python(), "-m", "martin_ai.dialogue_stt", "--probe"],
         cwd=PROJECT,
         env=child_environment(),
         capture_output=True,
@@ -151,7 +161,7 @@ class LocalProcess:
                 if self.kind == "memory"
                 else "martin_ai.dialogue_stt"
             )
-            args = [sys.executable, "-u", "-m", module]
+            args = [runtime_python(), "-u", "-m", module]
             if self.stopping.is_set():
                 return
             process = subprocess.Popen(
@@ -180,10 +190,26 @@ class LocalProcess:
                 for line in process.stdout:
                     try:
                         event = json.loads(line)
-                        if (
-                            isinstance(event, dict)
-                            and event.get("kind") in {"output", "prompt", "choice"}
-                            and isinstance(event.get("value"), str)
+                        if isinstance(event, dict) and (
+                            (
+                                event.get("kind")
+                                in {
+                                    "output",
+                                    "prompt",
+                                    "phase",
+                                    "speech",
+                                    "speech_enabled",
+                                    "speech_reason",
+                                    "answer",
+                                    "notice",
+                                    "error",
+                                }
+                                and isinstance(event.get("value"), str)
+                            )
+                            or (
+                                event.get("kind") == "choice"
+                                and valid_choice(event.get("value"))
+                            )
                         ):
                             self.emit(event["kind"], event["value"])
                         else:

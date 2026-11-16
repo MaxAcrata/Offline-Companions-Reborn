@@ -235,14 +235,27 @@ def panel_without_tk():
     panel.mode = "dialogue"
     panel.closing = False
     panel.starting = False
+    panel.restarting = False
+    panel.memory_generation = 1
+    panel.error_code = ""
+    panel.stt_state = "ready"
+    panel.speech_state = "idle"
+    panel.speech_enabled = True
+    panel.cancel_reason = ""
+    panel.choice = None
+    panel.phase_history = []
+    panel.history_text = Mock()
     panel.start_ticket = 2
     panel.generation = 1
     panel.admission = VoiceAdmission()
     panel.admission.ready = True
-    panel.voice = SimpleNamespace(stopping=threading.Event(), stop=Mock())
+    panel.voice = SimpleNamespace(stopping=threading.Event(), stop=Mock(), active=False)
     panel.memory = Mock()
     panel.memory.send.return_value = True
     panel.write = Mock()
+    panel.say = Mock()
+    panel.render_choices = Mock()
+    panel.speech_toggle = Mock()
     panel.memory_status = Mock()
     panel.voice_status = Mock()
     return panel
@@ -286,7 +299,8 @@ def test_gui_session_choice_requires_explicit_user_selection():
     panel.handle(1, "voice", utterance())
     assert not panel.send("Мартин, привет")
     panel.memory.send.assert_not_called()
-    assert panel.send("1")
+    assert not panel.send("1")
+    assert panel.choose("1")
     panel.memory.send.assert_called_once_with("1")
 
 

@@ -265,7 +265,13 @@ def test_cli_only_speaks_successful_model_answers(
     lines = iter(["Привет", "Второй вопрос", "/recall k", "/quit"])
     monkeypatch.setattr("builtins.input", lambda _: next(lines))
     args = ["--once", "/speech off"] if once_speech else []
-    assert cli.main(args, speech_factory=factory) == 0
+    events = Mock()
+    assert cli.main(args, speech_factory=factory, events=events) == 0
+    if not once_speech:
+        assert ("answer", "Подтверждённый ответ") in [
+            c.args for c in events.call_args_list
+        ]
+        assert ("error", "state_unavailable") in [c.args for c in events.call_args_list]
     assert dialogue.ask.call_count == (0 if once_speech else 2)
     if speech_unavailable:
         speaker.speak.assert_not_called()
@@ -276,3 +282,84 @@ def test_cli_only_speaks_successful_model_answers(
             speaker.speak.assert_called_once_with("Подтверждённый ответ")
         assert speaker.cancel.call_count == (1 if once_speech else 4)
         speaker.__exit__.assert_called_once()
+
+
+def test_speech_lifecycle_events_do_not_confuse_ready_with_speaking():
+    synth, player = Synth(), Player()
+    events = Mock()
+    with speech.DialogueSpeech(
+        lambda: (synth, player), events=events, report=lambda _: None
+    ) as speaker:
+        speaker.speak("Проверка статусов")
+        wait_for(lambda: ("speech", "idle") in [c.args for c in events.call_args_list])
+    stages = [c.args[1] for c in events.call_args_list if c.args[0] == "speech"]
+    assert stages[:4] == ["loading", "synthesizing", "speaking", "idle"]
+
+
+def test_speech_failure_is_a_safe_typed_event_without_retry():
+    player = Mock()
+    player.play_blocking.side_effect = RuntimeError("private-token-body")
+    factory = Mock(return_value=(Synth(), player))
+    events = Mock()
+    reports = []
+    with speech.DialogueSpeech(
+        factory, events=events, report=reports.append
+    ) as speaker:
+        speaker.speak("Вопрос уже отвечен")
+        wait_for(
+            lambda: (
+                ("error", "speech_failed") in [c.args for c in events.call_args_list]
+            )
+        )
+    factory.assert_called_once()
+    player.play_blocking.assert_called_once()
+    assert "private-token-body" not in " ".join(reports)
+
+
+def test_gui_voice_is_prepared_before_accepting_first_question(tmp_path, monkeypatch):
+    from martin_ai import character_launcher
+    from martin_ai.chasm_memory_store import atomic_json
+
+    monkeypatch.setattr(character_launcher, "state_root", lambda _: tmp_path)
+    (tmp_path / "MartinVoice").mkdir()
+    atomic_json(tmp_path / "MartinVoice/config.json", {"ptt_key": "ctrl_l"})
+    monkeypatch.setattr(speech, "key_reader", lambda _: lambda: False)
+    bridge = Mock()
+    bridge.current.return_value = (("world", 7, "martin"), "context")
+    dialogue = SimpleNamespace(
+        bridge=bridge,
+        identity=SimpleNamespace(world_uid="world", companion_id="martin"),
+        load=lambda: {"epoch": 7},
+    )
+    main_thread = threading.get_ident()
+    factory = Mock(
+        side_effect=lambda *a: (
+            (Synth(), Player())
+            if threading.get_ident() == main_thread
+            else (_ for _ in ()).throw(AssertionError("cold load on worker"))
+        )
+    )
+    monkeypatch.setattr(speech, "build_backend", factory)
+    with speech.for_dialogue(tmp_path, tmp_path, dialogue, events=Mock()) as speaker:
+        assert speaker._backend is not None
+        speaker.speak("Первый ответ")
+        wait_for(lambda: bool(speaker._backend[1].calls))
+    factory.assert_called_once()
+
+
+def test_failed_voice_preparation_is_text_only_until_explicit_enable():
+    backend = (Synth(), Player())
+    factory = Mock(side_effect=[RuntimeError("private-data"), backend])
+    events = Mock()
+    reports = []
+    with speech.DialogueSpeech(
+        factory, events=events, report=reports.append
+    ) as speaker:
+        assert not speaker.prepare_for_ui()
+        assert not speaker.enabled
+        speaker.speak("Не повторять")
+        assert factory.call_count == 1
+        assert speaker.command("/speech on")
+        assert speaker.enabled and speaker._backend is backend
+    assert ("error", "speech_unavailable") in [c.args for c in events.call_args_list]
+    assert "private-data" not in " ".join(reports)

@@ -135,7 +135,9 @@ class DialogueSpeech:
         enabled=True,
         save_enabled=None,
         report=print,
+        events=None,
     ):
+        self.events = events
         self.factory, self.guard, self.key_down = factory, guard, key_down
         self.enabled, self.save_enabled, self.report = enabled, save_enabled, report
         self._condition = threading.Condition()
@@ -143,6 +145,7 @@ class DialogueSpeech:
         self._pending = None
         self._active = None
         self._backend = None
+        self._backend_lock = threading.Lock()
         self._worker = threading.Thread(target=self._run, name="a8-speech", daemon=True)
         self._watcher = threading.Thread(
             target=self._watch, name="a8-speech-cancel", daemon=True
@@ -156,13 +159,45 @@ class DialogueSpeech:
     def __exit__(self, *args):
         self.close()
 
-    def cancel(self):
+    def notify(self, stage, reason=None):
+        if self.events is not None:
+            self.events("speech", stage)
+            if reason is not None:
+                self.events("speech_reason", reason)
+
+    def cancel(self, reason="input"):
+        cancelled = False
         with self._condition:
             if self._active is not None:
+                cancelled = not self._active.is_set()
                 self._active.set()
             if self._pending is not None:
+                cancelled = True
                 self._pending[1].set()
             self._pending = None
+        if cancelled:
+            self.notify("canceled", reason)
+
+    def prepare(self):
+        with self._backend_lock:
+            if self._backend is None:
+                self.notify("loading")
+                self._backend = self.factory()
+        return self._backend
+
+    def prepare_for_ui(self):
+        try:
+            self.prepare()
+            self.notify("idle")
+            return True
+        except Exception as error:
+            self.enabled = False
+            self.notify("error")
+            if self.events is not None:
+                self.events("speech_enabled", "off")
+                self.events("error", "speech_unavailable")
+            self.report(f"A9: подготовка голоса [{type(error).__name__}].")
+            return False
 
     def command(self, text):
         if not text.strip().startswith("/speech"):
@@ -177,6 +212,12 @@ class DialogueSpeech:
             if self.save_enabled is not None:
                 self.save_enabled(enabled)
             self.enabled = enabled
+            if self.events is not None:
+                self.events("speech_enabled", "on" if enabled else "off")
+            if enabled and self.events is not None:
+                self.prepare_for_ui()
+            else:
+                self.notify("idle" if enabled else "off")
         self.report("A8: озвучивание " + ("включено" if self.enabled else "выключено"))
         return True
 
@@ -203,13 +244,16 @@ class DialogueSpeech:
             try:
                 if self.key_down():
                     event.set()
+                    self.notify("canceled", "ptt")
                 now = time.monotonic()
                 if now - last_check >= 1:
                     last_check = now
                     if not self.guard():
                         event.set()
+                        self.notify("canceled", "session")
             except Exception:
                 event.set()  # Fail closed; never expose exception bodies or tokens.
+                self.notify("canceled", "session_unavailable")
 
     def _run(self):
         while True:
@@ -226,14 +270,14 @@ class DialogueSpeech:
                 if self.key_down() or not self.guard():
                     cancelled.set()
                 if not cancelled.is_set():
-                    if self._backend is None:
-                        self._backend = self.factory()
-                    synth, player = self._backend
+                    synth, player = self.prepare()
                     started = time.monotonic()
+                    self.notify("synthesizing")
                     audio = synth.synthesize(text, "ru")
                     synth_seconds = time.monotonic() - started
                     if not cancelled.is_set() and not self.key_down() and self.guard():
                         started = time.monotonic()
+                        self.notify("speaking")
                         player.play_blocking(
                             audio.pcm,
                             audio.samplerate,
@@ -242,11 +286,28 @@ class DialogueSpeech:
                             cancelled=cancelled,
                         )
                         if not cancelled.is_set():
+                            self.notify("idle")
                             self.report(
                                 f"A8: озвучено; синтез {synth_seconds:.2f} с, "
                                 f"вывод {time.monotonic() - started:.2f} с."
                             )
-            except Exception:
+                        else:
+                            self.notify("canceled")
+                    else:
+                        self.notify("canceled")
+                else:
+                    self.notify("canceled")
+            except Exception as error:
+                self.notify("error")
+                if self.events is not None:
+                    self.events("error", "speech_failed")
+                stage = getattr(error, "stage", "")
+                stage = (
+                    stage
+                    if stage in {"play-open", "play-write", "tts-load", "tts-synth"}
+                    else "unknown"
+                )
+                self.report(f"A9: звук [{type(error).__name__}/{stage}].")
                 self.report(
                     "A8: ошибка озвучивания; текст и память сохранены, повтора нет."
                 )
@@ -256,7 +317,7 @@ class DialogueSpeech:
 
     def close(self):
         self._closed.set()
-        self.cancel()
+        self.cancel("close")
         with self._condition:
             self._condition.notify_all()
         self._watcher.join(timeout=3)
@@ -265,7 +326,7 @@ class DialogueSpeech:
             self.report("A8: синтез завершается в фоне; воспроизведение отменено.")
 
 
-def for_dialogue(project: Path, combat: Path, dialogue):
+def for_dialogue(project: Path, combat: Path, dialogue, *, events=None):
     from .character_launcher import state_root
 
     path = state_root(project) / "speech-settings.json"
@@ -284,10 +345,18 @@ def for_dialogue(project: Path, combat: Path, dialogue):
         atomic_json(path, settings)
 
     print("A8: локальный Piper; /speech on | off | stop. CTRL отменяет речь.")
-    return DialogueSpeech(
+    if events is not None:
+        events("speech_enabled", "on" if settings["enabled"] else "off")
+        if not settings["enabled"]:
+            events("speech", "off")
+    speaker = DialogueSpeech(
         lambda: build_backend(project, combat, settings),
         guard=guard,
         key_down=key_down,
         enabled=settings["enabled"],
         save_enabled=save,
+        events=events,
     )
+    if events is not None and settings["enabled"]:
+        speaker.prepare_for_ui()
+    return speaker

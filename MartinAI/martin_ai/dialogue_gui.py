@@ -1,11 +1,14 @@
-"""Voice dialogue GUI for the existing persistent A8 home. No game command channel."""
+"""A9: one read-only dialogue panel with explicit lifecycle and recovery choices."""
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import threading
+import time
 import tkinter as tk
+from datetime import UTC, datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -17,6 +20,14 @@ from .character_launcher import (
 )
 from .chasm_memory_policy import HomeError, read_json
 from .chasm_memory_store import atomic_json, home_lock
+from .ui_state import (
+    choice_for,
+    error_message,
+    microphone_label,
+    safe_code,
+    summary,
+    valid_choice,
+)
 from .voice_dialogue import (
     LocalProcess,
     VoiceAdmission,
@@ -32,31 +43,44 @@ class Panel:
     def __init__(self, root):
         self.root = root
         self.events = queue.Queue(maxsize=1000)
-        self.closing = False
-        self.starting = False
-        self.scanning = False
-        self.generation = 0
-        self.start_ticket = 0
+        self.overflow = threading.Event()
+        self.closing = self.restarting = self.starting = self.scanning = False
+        self.generation = self.start_ticket = self.memory_generation = 0
         self.devices = []
-        self.mode = "starting"
+        self.mode, self.stt_state, self.speech_state = "starting", "off", "idle"
+        self.error_code = ""
+        self.speech_enabled = True
+        self.cancel_reason = ""
+        self.stage_since = time.monotonic()
+        self.last_stage_title = ""
+        self.choice = None
+        self.phase_history = []
         self.admission = VoiceAdmission()
         self.secret = None
-        self.path = state_root(PROJECT) / "voice-dialogue-settings.json"
+        base = state_root(PROJECT)
+        self.path = base / "voice-dialogue-settings.json"
+        self.status_path = base / "a9-gui-status.json"
+        self.last_snapshot = None
+        self.snapshot_failed = False
         self.saved = self.load_microphone()
-        self.memory = LocalProcess("memory", lambda k, v: self.emit("memory", k, v))
         self.voice = LocalProcess("stt", lambda k, v: None)
-        cfg = Path(os.environ["APPDATA"]) / (
-            "r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg"
+        self.memory = LocalProcess("memory", lambda k, v: None)
+        cfg = (
+            Path(os.environ["APPDATA"])
+            / "r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg"
         )
         try:
             self.secret, _ = bridge_credentials(cfg)
             os.environ["MARTINBRIDGE_TOKEN"] = self.secret
         except HomeError:
-            pass  # The memory process gives the actionable launch diagnostic.
+            pass
         self.build()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.report_callback_exception = lambda *_: self.show_error(
+            "local_runtime_error"
+        )
         self.refresh()
-        self.memory.start()
+        self.start_memory()
         self.root.after(100, self.poll)
 
     def load_microphone(self):
@@ -88,13 +112,14 @@ class Panel:
         try:
             self.events.put_nowait((source, kind, value))
         except queue.Full:
-            # Fail closed instead of silently losing readiness/utterance ordering.
-            self.admission.ready = False
+            self.overflow.set()
 
     def build(self):
-        self.root.title("Martin — голосовой диалог с памятью A8")
-        self.root.geometry("960x720")
-        self.root.minsize(760, 540)
+        self.root.title("Martin — голосовой диалог A9")
+        width = min(1050, self.root.winfo_screenwidth() - 60)
+        height = min(780, self.root.winfo_screenheight() - 90)
+        self.root.geometry(f"{width}x{height}")
+        self.root.minsize(min(820, width), min(620, height))
         self.root.configure(bg="#101010")
         style = ttk.Style()
         style.theme_use("clam")
@@ -102,91 +127,148 @@ class Panel:
         style.configure(
             "TLabel", background="#101010", foreground="#e8e8e8", font=("Segoe UI", 11)
         )
-        style.configure("TButton", font=("Segoe UI", 11), padding=8)
-        body = ttk.Frame(self.root, padding=22)
+        style.configure("TButton", font=("Segoe UI", 10), padding=7)
+        body = ttk.Frame(self.root, padding=18)
         body.pack(fill="both", expand=True)
         ttk.Label(
-            body, text="Martin · Голосовой диалог", font=("Segoe UI", 22, "bold")
+            body, text="Martin · Голосовой диалог", font=("Segoe UI", 21, "bold")
         ).pack(anchor="w")
         ttk.Label(
-            body,
-            text="Постоянная память A8 • локальные STT / Piper • игровых действий нет",
-        ).pack(anchor="w", pady=(5, 14))
-        self.memory_status = tk.StringVar(value="Память: запуск…")
-        self.voice_status = tk.StringVar(value="Микрофон: выключен")
-        ttk.Label(body, textvariable=self.memory_status).pack(anchor="w")
-        ttk.Label(body, textvariable=self.voice_status).pack(anchor="w", pady=(3, 10))
+            body, text="A9 · постоянная память A8 · только диалог, без игровых действий"
+        ).pack(anchor="w", pady=(3, 10))
+        self.stage = tk.StringVar(value="Загружаю память")
+        self.hint = tk.StringVar()
+        self.stage_label = ttk.Label(
+            body, textvariable=self.stage, font=("Segoe UI", 18, "bold")
+        )
+        self.stage_label.pack(anchor="w")
+        self.history_text = tk.StringVar(value="Последние этапы: —")
+        ttk.Label(body, textvariable=self.history_text, wraplength=850).pack(
+            anchor="w", pady=(3, 0)
+        )
+        ttk.Label(body, textvariable=self.hint, wraplength=850).pack(
+            anchor="w", pady=(3, 8)
+        )
+        self.memory_status, self.voice_status, self.speech_status = (
+            tk.StringVar(),
+            tk.StringVar(),
+            tk.StringVar(),
+        )
+        for variable in (self.memory_status, self.voice_status, self.speech_status):
+            ttk.Label(body, textvariable=variable).pack(anchor="w")
         row = ttk.Frame(body)
-        row.pack(fill="x")
+        row.pack(fill="x", pady=10)
+        ttk.Label(row, text="Микрофон:").pack(side="left", padx=(0, 6))
         self.combo = ttk.Combobox(row, state="readonly", font=("Segoe UI", 10))
         self.combo.pack(side="left", fill="x", expand=True)
-        self.refresh_button = ttk.Button(
-            row, text="Обновить устройства", command=self.refresh
-        )
-        self.refresh_button.pack(side="left", padx=(8, 0))
+        self.refresh_button = ttk.Button(row, text="Обновить", command=self.refresh)
+        self.refresh_button.pack(side="right", padx=(6, 0))
         controls = ttk.Frame(body)
-        controls.pack(fill="x", pady=10)
-        self.on_button = ttk.Button(
-            controls, text="ON · CTRL для вопроса", command=self.on
-        )
+        controls.pack(fill="x", pady=(0, 8))
+        self.on_button = ttk.Button(controls, text="ON · микрофон", command=self.on)
         self.on_button.pack(side="left")
-        self.off_button = ttk.Button(
-            controls, text="OFF · освободить микрофон", command=self.off
+        self.off_button = ttk.Button(controls, text="OFF", command=self.off)
+        self.off_button.pack(side="left", padx=6)
+        self.reconnect_button = ttk.Button(
+            controls, text="Переподключить", command=self.reconnect
         )
-        self.off_button.pack(side="left", padx=8)
-        ttk.Button(
-            controls, text="Речь OFF", command=lambda: self.send("/speech off")
-        ).pack(side="right")
-        ttk.Button(
-            controls, text="Речь ON", command=lambda: self.send("/speech on")
-        ).pack(side="right", padx=6)
-        self.log = tk.Text(
+        self.reconnect_button.pack(side="left")
+        self.speech_toggle = tk.BooleanVar(value=True)
+        self.speech_button = ttk.Checkbutton(
+            controls,
+            text="Озвучивать",
+            variable=self.speech_toggle,
+            command=self.toggle_speech,
+        )
+        self.speech_button.pack(side="right")
+        self.stop_button = ttk.Button(
+            controls, text="Остановить речь", command=lambda: self.send("/speech stop")
+        )
+        self.stop_button.pack(side="right", padx=6)
+        self.choice_frame = ttk.Frame(body)
+        self.choice_frame.pack(fill="x", pady=(0, 6))
+        self.choice_hint = tk.StringVar()
+        ttk.Label(
+            self.choice_frame, textvariable=self.choice_hint, wraplength=850
+        ).pack(anchor="w")
+        self.choice_row = ttk.Frame(self.choice_frame)
+        self.choice_row.pack(fill="x")
+        self.choice_buttons = []
+        tabs = ttk.Notebook(body)
+        tabs.pack(fill="both", expand=True)
+        self.log = self.make_text(tabs)
+        self.chat = self.make_text(tabs)
+        tabs.add(self.chat.master, text="Диалог")
+        tabs.add(self.log.master, text="Диагностика")
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(8, 0))
+        self.entry = ttk.Entry(row, font=("Segoe UI", 11))
+        self.entry.pack(side="left", fill="x", expand=True)
+        self.entry.bind("<Return>", lambda _: self.submit_entry())
+        self.send_button = ttk.Button(row, text="Отправить", command=self.submit_entry)
+        self.send_button.pack(side="right", padx=(6, 0))
+        ttk.Label(
             body,
+            text=(
+                "PTT: удерживайте левый CTRL и говорите «Мартин, …». "
+                "Вывод — системный звук Windows."
+            ),
+        ).pack(anchor="w", pady=(6, 0))
+        self.say(
+            "Система",
+            (
+                "Загружается прежняя постоянная память. Голосовые "
+                "вопросы принимаются после ON и готовности STT."
+            ),
+        )
+
+    @staticmethod
+    def make_text(parent):
+        frame = ttk.Frame(parent)
+        text = tk.Text(
+            frame,
             bg="#191919",
             fg="#eeeeee",
             insertbackground="white",
             wrap="word",
-            height=10,
             font=("Segoe UI", 11),
+            height=8,
             relief="flat",
             state="disabled",
         )
-        self.log.pack(fill="both", expand=True, pady=(0, 10))
-        choice_row = ttk.Frame(body)
-        choice_row.pack(fill="x")
-        ttk.Label(choice_row, text="Выбор сессии — по тексту выше:").pack(side="left")
-        self.choice_buttons = []
-        for number in (1, 2, 3):
-            button = ttk.Button(
-                choice_row, text=str(number), command=lambda n=number: self.send(str(n))
-            )
-            button.pack(side="left", padx=3)
-            self.choice_buttons.append(button)
-        entry_row = ttk.Frame(body)
-        entry_row.pack(fill="x", pady=(8, 0))
-        self.entry = ttk.Entry(entry_row, font=("Segoe UI", 11))
-        self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", lambda _: self.submit_entry())
-        self.send_button = ttk.Button(
-            entry_row, text="Отправить текст", command=self.submit_entry
-        )
-        self.send_button.pack(side="right", padx=(8, 0))
-        self.write(
-            "ON включает только запись/STT. Удерживайте PTT (обычно левый CTRL), "
-            "говорите: «Мартин, …», затем отпустите. Память должна быть готова. "
-            "Служебные команды /remember и другие доступны только текстом."
-        )
+        scrollbar = ttk.Scrollbar(frame, command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        text.pack(fill="both", expand=True)
+        return text
 
-    def write(self, text):
+    def append(self, widget, text):
         text = str(text)
         if self.secret:
             text = text.replace(self.secret, "[скрыто]")
-        self.log.configure(state="normal")
-        self.log.insert("end", text + "\n")
-        if int(self.log.index("end-1c").split(".")[0]) > 500:
-            self.log.delete("1.0", "100.0")
-        self.log.see("end")
-        self.log.configure(state="disabled")
+        widget.configure(state="normal")
+        widget.insert("end", text + "\n")
+        if int(widget.index("end-1c").split(".")[0]) > 500:
+            widget.delete("1.0", "100.0")
+        widget.see("end")
+        widget.configure(state="disabled")
+
+    def write(self, text):
+        self.append(self.log, text)
+
+    def say(self, speaker, text):
+        self.append(self.chat, speaker + ": " + str(text) + "\n")
+
+    def record_phase(self, phase):
+        if not self.phase_history or self.phase_history[-1] != phase:
+            self.phase_history.append(phase)
+            self.phase_history = self.phase_history[-7:]
+        self.history_text.set("Последние этапы: " + " → ".join(self.phase_history))
+
+    def show_error(self, code):
+        self.error_code = safe_code(code)
+        self.write("Ошибка: " + self.error_code)
+        self.say("Система", error_message(self.error_code))
 
     def refresh(self):
         if self.scanning or self.voice.active or self.closing:
@@ -200,34 +282,68 @@ class Panel:
                 self.emit(
                     "devices",
                     "error",
-                    "Опрос устройств не удался. Проверьте доступ к микрофону.",
+                    "Микрофоны недоступны. Проверьте подключение и доступ к записи.",
                 )
 
         threading.Thread(target=work, daemon=True).start()
+
+    def start_memory(self):
+        self.memory_generation += 1
+        generation = self.memory_generation
+        self.mode = "starting"
+        self.error_code = ""
+        self.choice = None
+        self.render_choices()
+        self.memory = LocalProcess(
+            "memory", lambda k, v: self.emit(("memory", generation), k, v)
+        )
+        self.memory.start()
+
+    def reconnect(self):
+        if self.closing or self.restarting:
+            return
+        self.restarting = True
+        self.mode = "stopping"
+        self.admission.ready = False
+        self.error_code = ""
+        self.off()
+        self.memory.stop()
+        self.say(
+            "Система",
+            (
+                "Переподключение запрошено. История сохранится; прошлый"
+                " вопрос не повторяется."
+            ),
+        )
 
     def on(self):
         if (
             self.voice.active
             or self.starting
             or self.closing
+            or self.restarting
             or self.mode != "dialogue"
         ):
             return
         index = self.combo.current()
         if not 0 <= index < len(self.devices):
-            self.write("Выберите доступный микрофон.")
+            self.say("Система", "Выберите доступный микрофон.")
             return
         self.saved = microphone_identity(self.devices[index])
-        atomic_json(self.path, {"schema_version": 1, "microphone": self.saved})
+        try:
+            atomic_json(self.path, {"schema_version": 1, "microphone": self.saved})
+        except OSError:
+            self.show_error("local_runtime_error")
+            return
+        self.error_code = ""
         self.starting = True
         self.start_ticket += 1
         ticket = self.start_ticket
-        self.voice_status.set("Микрофон: проверка конфликта…")
+        self.stt_state = "starting"
 
         def check():
             try:
-                present = any_voice_gui()
-                self.emit("start", "conflict" if present else "ok", ticket)
+                self.emit("start", "conflict" if any_voice_gui() else "ok", ticket)
             except Exception:
                 self.emit("start", "conflict", ticket)
 
@@ -237,81 +353,205 @@ class Panel:
         self.start_ticket += 1
         self.starting = False
         self.voice.stop()
-        self.voice_status.set("Микрофон: завершается; ожидается освобождение…")
+        self.stt_state = "stopping" if self.voice.active else "off"
+
+    def toggle_speech(self):
+        if not self.send("/speech on" if self.speech_toggle.get() else "/speech off"):
+            self.speech_toggle.set(self.speech_enabled)
 
     def submit_entry(self):
-        text = self.entry.get().strip()
-        if self.send(text):
+        if self.send(self.entry.get().strip()):
             self.entry.delete(0, "end")
 
     def send(self, text):
-        if self.closing or self.mode not in {"choice", "dialogue"}:
-            return False
-        if self.mode == "choice" and text not in {"1", "2", "3"}:
-            self.write("Сначала выберите вариант 1/2/3 по показанному приглашению.")
+        if self.closing or self.restarting or self.mode != "dialogue":
             return False
         if self.memory.send(text):
-            self.write("Игрок> " + text)
-            self.mode = "busy"
+            self.say("Вы", text)
+            self.mode = "command" if text.startswith("/") else "busy"
             self.admission.ready = False
-            self.memory_status.set("Память: обработка…")
+            self.error_code = ""
             return True
-        self.write("Ввод не отправлен; проверьте состояние памяти.")
+        self.show_error("transport_failed")
         return False
 
+    def choose(self, value):
+        if self.mode != "choice" or self.closing or self.choice is None:
+            return False
+        selected = next(
+            (o for o in self.choice["options"] if o["value"] == value), None
+        )
+        if selected is None:
+            return False
+        if selected["confirm"] and not messagebox.askyesno(
+            "Подтверждение",
+            "Выполнить «"
+            + selected["label"]
+            + "»? Прежние данные сохраняются в архиве, вопрос не повторится.",
+            parent=self.root,
+        ):
+            return False
+        if not self.memory.send(value):
+            self.show_error("transport_failed")
+            return False
+        self.say("Система", "Выбрано: " + selected["label"])
+        self.mode = "starting"
+        self.choice = None
+        self.render_choices()
+        return True
+
+    def render_choices(self):
+        for button in self.choice_buttons:
+            button.destroy()
+        self.choice_buttons = []
+        self.choice_hint.set(self.choice["message"] if self.choice else "")
+        if self.choice:
+            for option in self.choice["options"]:
+                button = ttk.Button(
+                    self.choice_row,
+                    text=option["label"],
+                    command=lambda v=option["value"]: self.choose(v),
+                )
+                button.pack(side="left", padx=(0, 6), pady=(5, 0))
+                self.choice_buttons.append(button)
+
     def handle(self, source, kind, value):
+        if isinstance(source, tuple) and source[0] == "memory":
+            if source[1] != self.memory_generation:
+                return
+            source = "memory"
         if source == "memory":
-            if kind == "prompt" and not self.closing:
+            if kind == "prompt" and not self.closing and not self.restarting:
                 self.mode = "dialogue"
                 self.admission.ready = True
-                self.memory_status.set("Память: готова к вопросу")
-            elif kind == "choice" and not self.closing:
+            elif kind == "choice" and not self.closing and not self.restarting:
+                value = choice_for(value) if isinstance(value, str) else value
+                if not valid_choice(value):
+                    self.show_error("transport_failed")
+                    return
                 self.mode = "choice"
                 self.admission.ready = False
-                self.write(value)
-                self.memory_status.set("Память: требуется явный выбор 1/2/3")
+                self.choice = value
+                self.render_choices()
+                self.say("Система", value["message"])
+            elif kind == "phase" and value == "thinking":
+                self.mode = "busy"
+                self.admission.ready = False
+                self.record_phase("Думаю")
+            elif kind == "speech" and value in {
+                "off",
+                "idle",
+                "loading",
+                "synthesizing",
+                "speaking",
+                "canceled",
+                "error",
+            }:
+                self.speech_state = value
+                if value != "canceled":
+                    self.cancel_reason = ""
+                labels = {
+                    "loading": "Загрузка голоса",
+                    "synthesizing": "Синтез",
+                    "speaking": "Говорю",
+                    "canceled": "Речь остановлена",
+                    "error": "Ошибка звука",
+                    "idle": "Голос готов",
+                    "off": "Голос выключен",
+                }
+                self.record_phase(labels[value])
+            elif kind == "speech_reason" and value in {
+                "input",
+                "ptt",
+                "session",
+                "session_unavailable",
+                "close",
+            }:
+                self.cancel_reason = value
+            elif kind == "speech_enabled" and value in {"on", "off"}:
+                self.speech_enabled = value == "on"
+                self.speech_toggle.set(self.speech_enabled)
+            elif kind == "answer":
+                self.say("Мартин", value)
+            elif kind == "notice":
+                try:
+                    data = json.loads(value)
+                except ValueError:
+                    data = None
+                if isinstance(data, dict) and "key" in data:
+                    if "value" in data:
+                        value = (
+                            data["key"]
+                            + " = "
+                            + json.dumps(data["value"], ensure_ascii=False)
+                        )
+                    else:
+                        labels = {
+                            "saved": "Сохранён факт",
+                            "unchanged": "Факт уже сохранён",
+                            "forgotten": "Факт удалён",
+                        }
+                        value = (
+                            labels.get(data.get("status"), "Факт") + ": " + data["key"]
+                        )
+                elif isinstance(data, dict) and isinstance(data.get("facts"), list):
+                    value = (
+                        "\n".join(
+                            item["key"]
+                            + " = "
+                            + json.dumps(item["value"], ensure_ascii=False)
+                            for item in data["facts"]
+                        )
+                        or "Фактов пока нет."
+                    )
+                self.say("Память", value)
+            elif kind == "error":
+                self.show_error(value)
             elif kind == "stopped":
                 self.mode = "stopped"
                 self.admission.ready = False
                 self.off()
-                self.memory_status.set(
-                    f"Память: завершена (код {value}); "
-                    "для перезапуска откройте launcher"
-                )
+                if (
+                    value != 0
+                    and not self.closing
+                    and not self.restarting
+                    and not self.error_code
+                ):
+                    self.show_error("transport_failed")
             else:
                 self.write(value)
         elif source == "devices":
             self.scanning = False
             if kind == "ok":
                 self.devices = value
-                self.combo["values"] = [
-                    " ".join(d["name"].split()) + " · " + d["hostapi"] for d in value
-                ]
+                self.combo["values"] = [microphone_label(d) for d in value]
                 index = resolve_index(self.saved, value) if self.saved else None
                 if index is not None:
                     self.combo.current(index)
                     self.write("Сохранённый микрофон восстановлен.")
                 else:
                     self.combo.set("")
-                    self.write(
-                        "Выберите микрофон: сохранённое устройство не найдено."
+                    self.say(
+                        "Система",
+                        (
+                            "Сохранённый микрофон не найден или неоднозначен. "
+                            "Выберите устройство."
+                        )
                         if self.saved
-                        else "Выберите микрофон."
+                        else "Выберите микрофон.",
                     )
             else:
-                self.write(value)
+                self.say("Система", value)
         elif source == "start":
             if value != self.start_ticket:
                 return
             was_starting = self.starting
             self.starting = False
-            if not was_starting or self.closing:
+            if not was_starting or self.closing or self.restarting:
                 return
             if kind == "conflict":
-                self.voice_status.set("Микрофон: выключен")
-                self.write(
-                    "Закройте прежнюю MartinVoice/COMBAT GUI перед ON режима диалога."
-                )
+                self.stt_state = "off"
+                self.show_error("voice_conflict")
                 return
             self.generation += 1
             generation = self.generation
@@ -319,66 +559,204 @@ class Panel:
             self.admission.ready = self.mode == "dialogue"
             self.voice = LocalProcess("stt", lambda k, v: self.emit(generation, k, v))
             self.voice.start(self.saved)
-            self.voice_status.set("Микрофон: загрузка STT…")
         elif source == self.generation:
             if kind == "voice" and not self.voice.stopping.is_set():
+                stage = value.get("stage")
+                if stage == "recording_started":
+                    self.phase_history = []
+                    self.record_phase("Слушаю")
+                    self.stt_state = "recording"
+                elif stage == "recorded":
+                    self.record_phase("Распознаю")
+                    self.stt_state = "recognizing"
+                elif stage in {"recognized", "recognition_empty"}:
+                    self.stt_state = "ready"
+                    if stage == "recognition_empty":
+                        self.say("Система", "Речь не распознана. Вопрос не отправлен.")
+                elif stage in {"recognition_failed", "recording_error"}:
+                    self.stt_state = "error"
+                    self.show_error("stt_failed")
                 text = self.admission.event(value)
                 if text is not None:
-                    self.write(f"STT (ru, {value.get('stt_ms', 0):.0f} мс): {text}")
+                    self.write(f"STT: ru, {value.get('stt_ms', 0):.0f} мс")
                     self.send(text)
-                elif value.get("stage") == "recognized":
-                    self.write(
-                        "STT: пропущено — память занята, нет обращения «Мартин», "
-                        "повтор или неподдерживаемый язык."
+                elif stage == "recognized":
+                    self.say(
+                        "Система",
+                        (
+                            "Фраза не отправлена: память занята, повтор, нет "
+                            "обращения «Мартин» или неподдерживаемый язык."
+                        ),
                     )
-            elif kind == "stt_ready":
-                self.voice_status.set(value)
+            elif kind == "stt_ready" and not self.voice.stopping.is_set():
+                self.stt_state = "ready"
             elif kind == "stopped":
-                self.voice_status.set(
-                    "Микрофон: выключен, процесс завершён"
-                    if value == 0
-                    else "Микрофон: ошибка, процесс завершён"
-                )
+                self.stt_state = "off"
+                if value != 0 and not self.closing and not self.restarting:
+                    self.show_error("stt_failed")
             elif kind == "warning":
-                self.write(value)
+                self.stt_state = "error"
+                self.show_error("stt_failed")
 
-    def poll(self):
-        for _ in range(200):
-            try:
-                source, kind, value = self.events.get_nowait()
-            except queue.Empty:
-                break
-            self.handle(source, kind, value)
+    def render(self):
+        state = summary(
+            self.mode,
+            self.stt_state,
+            self.speech_state if self.speech_enabled else "off",
+            self.error_code,
+            closing=self.closing,
+            restarting=self.restarting,
+        )
+        if state.title != self.last_stage_title:
+            self.last_stage_title = state.title
+            self.stage_since = time.monotonic()
+        self.stage.set(state.title)
+        self.stage_label.configure(foreground=state.color)
+        detail = state.detail
+        if state.title in {
+            "Загружаю память",
+            "Загружаю распознавание",
+            "Думаю",
+            "Готовлю голос",
+            "Переподключаюсь",
+            "Завершаю работу",
+        }:
+            detail += f" Прошло {time.monotonic() - self.stage_since:.0f} с."
+        if (
+            self.cancel_reason
+            and not self.error_code
+            and self.mode == "dialogue"
+            and self.stt_state in {"ready", "off"}
+        ):
+            reasons = {
+                "input": "новый ввод",
+                "ptt": "нажат PTT",
+                "session": "сессия изменилась",
+                "session_unavailable": "сессия недоступна",
+                "close": "закрытие диалога",
+            }
+            detail = "Озвучивание остановлено: " + reasons[self.cancel_reason] + "."
+        self.hint.set(detail)
+        self.memory_status.set(
+            "Память: "
+            + {
+                "starting": "запуск",
+                "dialogue": "готова",
+                "busy": "обработка",
+                "command": "локальная команда",
+                "choice": "ожидает решения",
+                "stopped": "закрыта",
+                "stopping": "завершение",
+            }.get(self.mode, self.mode)
+        )
+        self.voice_status.set(
+            "Микрофон: "
+            + {
+                "off": "выключен",
+                "starting": "загрузка STT",
+                "ready": "готов к PTT",
+                "recording": "запись",
+                "recognizing": "STT",
+                "stopping": "освобождение",
+                "error": "ошибка",
+            }.get(self.stt_state, self.stt_state)
+        )
+        self.speech_status.set(
+            "Голос: "
+            + {
+                "off": "выключен",
+                "idle": "включён",
+                "loading": "загрузка Piper",
+                "synthesizing": "синтез",
+                "speaking": "воспроизведение",
+                "canceled": "остановлен",
+                "error": "ошибка вывода",
+            }.get(self.speech_state, self.speech_state)
+            if self.speech_enabled
+            else "Голос: выключен"
+        )
+        idle = not self.closing and not self.restarting
+        ready = idle and self.mode == "dialogue"
         self.on_button.configure(
             state="normal"
-            if self.mode == "dialogue"
-            and not self.voice.active
-            and not self.starting
-            and not self.closing
+            if ready and not self.voice.active and not self.starting
             else "disabled"
         )
         self.off_button.configure(
             state="normal" if self.voice.active or self.starting else "disabled"
         )
         self.combo.configure(
-            state="disabled" if self.voice.active or self.starting else "readonly"
+            state="disabled"
+            if self.voice.active or self.starting or not idle
+            else "readonly"
         )
         self.refresh_button.configure(
-            state="disabled"
-            if self.voice.active or self.scanning or self.starting
-            else "normal"
-        )
-        for button in self.choice_buttons:
-            button.configure(
-                state="normal"
-                if self.mode == "choice" and not self.closing
-                else "disabled"
-            )
-        self.send_button.configure(
             state="normal"
-            if self.mode in {"choice", "dialogue"} and not self.closing
+            if idle
+            and not self.voice.active
+            and not self.scanning
+            and not self.starting
             else "disabled"
         )
+        self.reconnect_button.configure(state="normal" if idle else "disabled")
+        self.send_button.configure(state="normal" if ready else "disabled")
+        self.entry.configure(state="normal" if ready else "disabled")
+        self.speech_button.configure(state="normal" if ready else "disabled")
+        self.stop_button.configure(state="normal" if ready else "disabled")
+        for button in self.choice_buttons:
+            button.configure(
+                state="normal" if idle and self.mode == "choice" else "disabled"
+            )
+        snapshot = {
+            "schema_version": 1,
+            "pid": os.getpid(),
+            "mode": self.mode,
+            "stt": self.stt_state,
+            "speech": self.speech_state,
+            "phases": list(self.phase_history),
+            "cancel_reason": self.cancel_reason,
+            "error": self.error_code,
+            "closing": self.closing,
+            "restarting": self.restarting,
+        }
+        if snapshot != self.last_snapshot and not self.snapshot_failed:
+            try:
+                atomic_json(
+                    self.status_path,
+                    dict(snapshot, updated_utc=datetime.now(UTC).isoformat()),
+                )
+                self.last_snapshot = snapshot
+            except OSError:
+                self.snapshot_failed = True
+                self.write("Файл диагностики недоступен; диалог продолжает работать.")
+
+    def poll(self):
+        if self.overflow.is_set():
+            while not self.events.empty():
+                self.events.get_nowait()
+            self.overflow.clear()
+            self.admission.ready = False
+            self.off()
+            self.memory.stop()
+            self.mode = "stopped"
+            self.memory_generation += 1
+            self.show_error("queue_overflow")
+        for _ in range(200):
+            try:
+                source, kind, value = self.events.get_nowait()
+            except queue.Empty:
+                break
+            self.handle(source, kind, value)
+        if (
+            self.restarting
+            and not self.closing
+            and not self.memory.active
+            and not self.voice.active
+            and not self.starting
+        ):
+            self.restarting = False
+            self.start_memory()
+        self.render()
         if (
             self.closing
             and not self.memory.active
@@ -393,21 +771,27 @@ class Panel:
         if self.closing:
             return
         self.closing = True
+        self.restarting = False
+        self.starting = False
+        self.start_ticket += 1
         self.admission.ready = False
-        self.memory_status.set(
-            "Завершение памяти и STT; ожидайте освобождения устройств…"
-        )
         self.voice.stop()
         self.memory.stop()
 
 
 def main():
-    root = None
+    root = panel = None
     try:
         with home_lock(state_root(PROJECT) / "voice-gui.lock"):
             root = tk.Tk()
-            Panel(root)
-            root.mainloop()
+            panel = Panel(root)
+            try:
+                root.mainloop()
+            finally:
+                panel.close()
+                for process in (panel.voice, panel.memory):
+                    if process.thread is not None:
+                        process.thread.join()
         return 0
     except (HomeError, OSError, ValueError):
         if root is None:
@@ -415,7 +799,7 @@ def main():
             root.withdraw()
         messagebox.showerror(
             "Martin",
-            "Диалог не открыт: проверьте настройки и другие окна. Данные не сброшены.",
+            "Панель уже открыта либо настройки недоступны. Данные не сброшены.",
             parent=root,
         )
         root.destroy()

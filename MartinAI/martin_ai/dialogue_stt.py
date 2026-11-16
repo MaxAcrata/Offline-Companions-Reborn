@@ -27,6 +27,41 @@ def configure(cfg, saved, devices, resolve):
     return cfg
 
 
+def track_ptt(runtime, emit):
+    original = runtime.PttController
+
+    def create(*args, **kwargs):
+        callback = kwargs.get("on_event")
+
+        def event(name, payload):
+            if name in {"recording_started", "error"}:
+                emit(
+                    "recording_started"
+                    if name == "recording_started"
+                    else "recording_error"
+                )
+            if callback is not None:
+                callback(name, payload)
+
+        kwargs["on_event"] = event
+        return original(*args, **kwargs)
+
+    runtime.PttController = create
+
+
+def track_results(runtime, emit):
+    original = runtime._on_transcription_result
+
+    def result(value, *args, **kwargs):
+        original(value, *args, **kwargs)
+        if isinstance(value, runtime.TranscriberError):
+            emit("recognition_failed")
+        elif value.empty:
+            emit("recognition_empty", value.path.name)
+
+    runtime._on_transcription_result = result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", action="store_true")
@@ -69,6 +104,10 @@ def main(argv=None):
         runtime.SpeechTranscriber = lambda **kwargs: original(
             **kwargs, local_files_only=True
         )
+        from martin_voice.voice_events import emit
+
+        track_ptt(runtime, emit)
+        track_results(runtime, emit)
         importlib.import_module("faster_whisper")
         logging.basicConfig(level=logging.WARNING)
         return runtime.run_app(cfg, managed=True)
