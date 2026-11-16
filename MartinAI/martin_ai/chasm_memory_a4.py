@@ -8,6 +8,7 @@ import os
 import subprocess  # nosec B404
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from .chasm_dialogue_runtime import Backends
@@ -64,7 +65,7 @@ def show_fact_result(payload):
         print(labels[data["status"]] + ": " + data["key"])
 
 
-def main(argv=None, *, homes_factory=None, on_ready=None):
+def main(argv=None, *, homes_factory=None, on_ready=None, speech_factory=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge-port", type=int, default=8765)
     parser.add_argument("--chasm-port", type=int, default=7342)
@@ -145,15 +146,24 @@ def main(argv=None, *, homes_factory=None, on_ready=None):
             chasm = MemoryClient(args.chasm_port)
             dialogue = MemoryDialogue(homes, identity, bridge, chasm)
             dialogue.prepare_storage()
-            with Backends(
-                project, home, args.tools, chasm, args.llm_port, args.gpu_layers
-            ).run():
+            with (
+                Backends(
+                    project, home, args.tools, chasm, args.llm_port, args.gpu_layers
+                ).run(),
+                ExitStack() as resources,
+            ):
                 dialogue.connect(
                     new_conversation=args.new_conversation,
                     continue_history=args.continue_history,
                 )
                 if on_ready is not None:
                     on_ready()
+                speaker = None
+                if speech_factory is not None:
+                    try:
+                        speaker = resources.enter_context(speech_factory(dialogue))
+                    except Exception:
+                        print("A8: озвучивание недоступно; текстовый диалог работает.")
                 reflection = Reflection(dialogue)
                 if args.acknowledge_reflection:
                     reflection.acknowledge()
@@ -162,10 +172,16 @@ def main(argv=None, *, homes_factory=None, on_ready=None):
                 print("Дневник — сводка модели; точные факты могут быть пропущены.")
                 while True:
                     text = args.once if args.once is not None else input("Игрок> ")
+                    if speaker is not None:
+                        speaker.cancel()
                     if text.strip() == "/quit":
                         return 0
                     started = time.monotonic()
                     try:
+                        if speaker is not None and speaker.command(text):
+                            if args.once is not None:
+                                return 0
+                            continue
                         local_fact = dialogue.fact_command(text)
                         if local_fact is not None:
                             show_fact_result(local_fact)
@@ -198,6 +214,8 @@ def main(argv=None, *, homes_factory=None, on_ready=None):
                                 f"Мартин> {answer}"
                                 f"\n[{time.monotonic() - started:.1f} s]"
                             )
+                            if speaker is not None:
+                                speaker.speak(answer)
                     except (HomeError, MartinAIError) as error:
                         code = (
                             error.code

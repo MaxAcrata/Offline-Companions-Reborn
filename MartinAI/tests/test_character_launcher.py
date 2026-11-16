@@ -244,8 +244,9 @@ def test_main_passes_fresh_token_and_permanent_factory(project, combat, monkeypa
     start = Mock()
     monkeypatch.setattr(launch, "start_voice", start)
 
-    def run(options, *, homes_factory, on_ready):
+    def run(options, *, homes_factory, on_ready, speech_factory):
         assert os.environ["MARTINBRIDGE_TOKEN"] == TOKEN
+        assert callable(speech_factory)
         assert homes_factory is launch.PermanentHomes
         assert "--enable-journaling" in options
         on_ready()

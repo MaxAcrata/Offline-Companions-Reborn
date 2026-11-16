@@ -287,6 +287,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--memory-only", action="store_true")
     parser.add_argument("--diagnose", action="store_true")
+    parser.add_argument(
+        "--no-speech", action="store_true", help="A7-compatible text only"
+    )
     args = parser.parse_args(argv)
     old_token = os.environ.get("MARTINBRIDGE_TOKEN")
     try:
@@ -340,8 +343,15 @@ def main(argv=None):
                 if settings["start_voice"] and not args.memory_only
                 else None
             )
+            speech_options = {}
+            if not args.no_speech:
+                from .dialogue_speech import for_dialogue
+
+                speech_options["speech_factory"] = lambda dialogue: for_dialogue(
+                    project, Path(settings["voice_project"]), dialogue
+                )
             result = chasm_memory_a4.main(
-                options, homes_factory=PermanentHomes, on_ready=hook
+                options, homes_factory=PermanentHomes, on_ready=hook, **speech_options
             )
             print("Память закрыта. Голосовую GUI выключите и закройте отдельно.")
             return result

@@ -38,3 +38,6 @@ HttpToken и порт читаются из `%APPDATA%\r2modmanPlus-local\Valhei
 Bluetooth Classic использует разные режимы A2DP и HFP для воспроизведения и микрофона; одновременный микрофон ограничивает доступные аудиоформаты. Это согласуется с наблюдением, но конкретная причина полного исчезновения звука требует отдельной диагностики драйвера и маршрута вывода. См. [Microsoft Bluetooth Classic Audio](https://learn.microsoft.com/en-us/windows-hardware/drivers/bluetooth/bluetooth-classic-audio) и [Communications audio format capabilities](https://learn.microsoft.com/en-us/windows/win32/coreaudio/communications-audio-format-capabilities).
 
 Следующий проверяемый вариант — отдельный микрофон при сохранении MAJOR III как устройства вывода. Поддержку LE Audio данной гарнитурой не предполагаем. Автоматическое отключение Hands-Free и смена системных аудионастроек не выполняются.
+## Озвучивание ответов A8
+
+В текущей рабочей версии подключён локальный Piper для текстовых ответов. Управление: /speech on, /speech off, /speech stop. Согласованный живой сценарий аудиоприёмки пройден 16.11.2026; результат — A8_LIVE_ACCEPTANCE_RU.md. Подробности, результаты тестов и ограничения — [A8_DIALOGUE_AUDIO_RU.md](A8_DIALOGUE_AUDIO_RU.md).
