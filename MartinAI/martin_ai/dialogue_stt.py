@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .character_launcher import load_settings, state_root, verify_combat
 from .chasm_memory_policy import HomeError, bound
+from .stt_quality import RussianTranscriber, load_profile, profile_path
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -99,16 +100,22 @@ def main(argv=None):
             list_input_devices(16000, 1),
             resolve,
         )
-        # Keep the existing small/CPU/int8/RU pipeline, forbid model downloads.
-        original = runtime.SpeechTranscriber
-        runtime.SpeechTranscriber = lambda **kwargs: original(
-            **kwargs, local_files_only=True
-        )
+        from martin_voice.speech.transcriber import TranscriptionResult, validate_wav
         from martin_voice.voice_events import emit
 
+        original = runtime.SpeechTranscriber
+        profile = load_profile(profile_path(PROJECT))
+        runtime.SpeechTranscriber = lambda **kwargs: RussianTranscriber(
+            original, validate_wav, TranscriptionResult, profile, emit, **kwargs
+        )
         track_ptt(runtime, emit)
         track_results(runtime, emit)
         importlib.import_module("faster_whisper")
+        if profile == "noise":
+            # The installed Silero asset is local; initialize native ONNX on main.
+            from faster_whisper.vad import get_vad_model
+
+            get_vad_model()
         logging.basicConfig(level=logging.WARNING)
         return runtime.run_app(cfg, managed=True)
     except (Exception, SystemExit):

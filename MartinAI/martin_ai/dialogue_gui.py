@@ -20,6 +20,7 @@ from .character_launcher import (
 )
 from .chasm_memory_policy import HomeError, read_json
 from .chasm_memory_store import atomic_json, home_lock
+from .stt_quality import PROFILES, load_profile, profile_path, save_profile
 from .ui_state import (
     choice_for,
     error_message,
@@ -54,6 +55,8 @@ class Panel:
         self.stage_since = time.monotonic()
         self.last_stage_title = ""
         self.choice = None
+        self.quality_profile = load_profile(profile_path(PROJECT))
+        self.last_rejected_utterance = None
         self.phase_history = []
         self.admission = VoiceAdmission()
         self.secret = None
@@ -163,6 +166,12 @@ class Panel:
         self.combo.pack(side="left", fill="x", expand=True)
         self.refresh_button = ttk.Button(row, text="Обновить", command=self.refresh)
         self.refresh_button.pack(side="right", padx=(6, 0))
+        self.quality_combo = ttk.Combobox(
+            row, state="readonly", values=list(PROFILES.values()), width=22
+        )
+        self.quality_combo.current(list(PROFILES).index(self.quality_profile))
+        self.quality_combo.pack(side="right", padx=(8, 0))
+        self.quality_combo.bind("<<ComboboxSelected>>", lambda _: self.set_quality())
         controls = ttk.Frame(body)
         controls.pack(fill="x", pady=(0, 8))
         self.on_button = ttk.Button(controls, text="ON · микрофон", command=self.on)
@@ -313,6 +322,34 @@ class Panel:
             (
                 "Переподключение запрошено. История сохранится; прошлый"
                 " вопрос не повторяется."
+            ),
+        )
+
+    def set_quality(self):
+        if self.voice.active or self.starting or self.closing:
+            self.quality_combo.current(list(PROFILES).index(self.quality_profile))
+            return
+        index = self.quality_combo.current()
+        if not 0 <= index < len(PROFILES):
+            return
+        selected = list(PROFILES)[index]
+        try:
+            save_profile(profile_path(PROJECT), selected)
+        except (HomeError, OSError):
+            self.quality_combo.current(list(PROFILES).index(self.quality_profile))
+            self.show_error("local_runtime_error")
+            return
+        self.quality_profile = selected
+        self.say(
+            "Система",
+            "Режим STT: "
+            + PROFILES[selected]
+            + ". "
+            + (
+                "Опытный фильтр может пропускать тихие/короткие фразы. "
+                "Речь телевизора всё ещё может распознаваться."
+                if selected == "noise"
+                else "Прежняя обработка русского голоса сохранена."
             ),
         )
 
@@ -571,11 +608,49 @@ class Panel:
                     self.stt_state = "recognizing"
                 elif stage in {"recognized", "recognition_empty"}:
                     self.stt_state = "ready"
-                    if stage == "recognition_empty":
+                    if (
+                        stage == "recognition_empty"
+                        and value.get("utterance") != self.last_rejected_utterance
+                    ):
                         self.say("Система", "Речь не распознана. Вопрос не отправлен.")
                 elif stage in {"recognition_failed", "recording_error"}:
                     self.stt_state = "error"
                     self.show_error("stt_failed")
+                if stage == "stt_quality":
+                    self.write(
+                        "STT качество: "
+                        + str(
+                            {
+                                k: value.get(k)
+                                for k in (
+                                    "profile",
+                                    "decision",
+                                    "reason",
+                                    "avg_logprob",
+                                    "max_no_speech_prob",
+                                    "max_compression_ratio",
+                                    "wall_ms",
+                                )
+                            }
+                        )
+                    )
+                    if value.get("decision") == "reject":
+                        self.stt_state = "ready"
+                        self.last_rejected_utterance = value.get("utterance")
+                        reasons = {
+                            "too_short": "запись слишком короткая",
+                            "no_speech": "речь не обнаружена",
+                            "low_probability": "сомнительное распознавание",
+                            "speech_ambiguous": "возможен шум",
+                            "repetitive": "обнаружено повторение",
+                            "metrics_unavailable": "нет данных качества",
+                        }
+                        self.say(
+                            "Система",
+                            "Фраза не отправлена: "
+                            + reasons.get(value.get("reason"), "сомнительный результат")
+                            + ".",
+                        )
                 text = self.admission.event(value)
                 if text is not None:
                     self.write(f"STT: ru, {value.get('stt_ms', 0):.0f} мс")
@@ -696,6 +771,11 @@ class Panel:
             and not self.voice.active
             and not self.scanning
             and not self.starting
+            else "disabled"
+        )
+        self.quality_combo.configure(
+            state="readonly"
+            if idle and not self.voice.active and not self.starting
             else "disabled"
         )
         self.reconnect_button.configure(state="normal" if idle else "disabled")

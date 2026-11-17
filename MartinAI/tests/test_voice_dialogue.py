@@ -243,6 +243,9 @@ def panel_without_tk():
     panel.speech_enabled = True
     panel.cancel_reason = ""
     panel.choice = None
+    panel.last_rejected_utterance = None
+    panel.quality_profile = "baseline"
+    panel.quality_combo = Mock()
     panel.phase_history = []
     panel.history_text = Mock()
     panel.start_ticket = 2
