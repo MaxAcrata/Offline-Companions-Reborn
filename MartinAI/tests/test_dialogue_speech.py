@@ -243,6 +243,7 @@ def test_cli_only_speaks_successful_model_answers(
 
     bridge = Mock()
     bridge.current.return_value = (("world", 7, "martin"), "context")
+    bridge.current_details.return_value = (*bridge.current.return_value, {}, False)
     monkeypatch.setattr(cli, "LocalJSON", lambda *a, **k: bridge)
     homes = Mock(base=tmp_path)
     monkeypatch.setattr(cli, "MemoryHomes", lambda _: homes)
@@ -250,6 +251,11 @@ def test_cli_only_speaks_successful_model_answers(
     monkeypatch.setattr(cli, "configure_journaling", lambda *a, **k: None)
     monkeypatch.setattr(cli, "Backends", lambda *a: SimpleNamespace(run=nullcontext))
     dialogue = Mock()
+    dialogue.verified_details = (
+        ("world", 7, "martin"),
+        {"observed_at_utc": "2026-11-17T12:00:00+00:00"},
+        True,
+    )
     dialogue.fact_command.side_effect = lambda text: (
         '{"key":"k","value":"v"}' if text == "/recall k" else None
     )

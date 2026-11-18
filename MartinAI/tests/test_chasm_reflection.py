@@ -73,6 +73,7 @@ def memory(tmp_path):
     configure_journaling(homes, identity, enable=True)
     bridge = Mock()
     bridge.current.return_value = (("world", 7, "npc-id"), "CURRENT_SNAPSHOT={}")
+    bridge.current_details.return_value = (*bridge.current.return_value, {}, False)
     dialogue = MemoryDialogue(homes, identity, bridge, None)
     dialogue.chasm = MemoryEngine(dialogue)
     dialogue.prepare_storage()
@@ -196,6 +197,11 @@ def test_corrupt_reflection_registry_not_reset(memory):
 
 def test_new_epoch_blocks_reflection(memory):
     memory.bridge.current.return_value = (("world", 8, "npc-id"), "context")
+    memory.bridge.current_details.return_value = (
+        *memory.bridge.current.return_value,
+        {},
+        False,
+    )
     with pytest.raises(HomeError, match="not_ready"):
         Reflection(memory).start()
     assert not any(call[1] == REFLECT for call in memory.chasm.calls)
@@ -206,6 +212,11 @@ def test_binding_lost_while_waiting_does_not_claim_success(memory):
     reflection.start()
     updated(memory)
     memory.bridge.current.return_value = (("other", 7, "npc-id"), "context")
+    memory.bridge.current_details.return_value = (
+        *memory.bridge.current.return_value,
+        {},
+        False,
+    )
     with pytest.raises(HomeError, match="binding_changed"):
         reflection.status()
     assert reflection.load()["status"] == "running"

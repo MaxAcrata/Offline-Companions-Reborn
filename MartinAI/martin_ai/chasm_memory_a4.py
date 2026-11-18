@@ -24,6 +24,7 @@ from .chasm_reflection import (
     entries,
 )
 from .errors import MartinAIError
+from .game_context import CONTEXT_LOSS_CODES, diagnostic_view, unavailable_view
 
 STATUS_TEXT = {
     "started": "запрошено",
@@ -63,6 +64,25 @@ def show_fact_result(payload):
             "forgotten": "Факт удалён из активной памяти",
         }
         print(labels[data["status"]] + ": " + data["key"])
+
+
+def emit_game_context(events, details):
+    """Publish a compact diagnostic from an already-verified read; no Bridge I/O."""
+    if events is None:
+        return
+    try:
+        identity, facts, has_telemetry = details
+        events(
+            "game_context",
+            diagnostic_view(facts, telemetry=has_telemetry, epoch=identity[1]),
+        )
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+        events("game_context", unavailable_view())
+
+
+def emit_game_context_unavailable(events):
+    if events is not None:
+        events("game_context", unavailable_view())
 
 
 def main(
@@ -114,7 +134,8 @@ def main(
         bridge = LocalJSON(
             args.bridge_port, timeout=2, token=os.environ.get("MARTINBRIDGE_TOKEN", "")
         )
-        stamp, _ = bridge.current()
+        stamp, _context, facts, has_telemetry = bridge.current_details()
+        emit_game_context(events, (stamp, facts, has_telemetry))
         project = Path(__file__).resolve().parents[1]
         homes = (
             MemoryHomes(project) if homes_factory is None else homes_factory(project)
@@ -239,12 +260,15 @@ def main(
                             )
                             if speaker is not None:
                                 speaker.speak(answer)
+                            emit_game_context(events, dialogue.verified_details)
                     except (HomeError, MartinAIError) as error:
                         code = (
                             error.code
                             if isinstance(error, MartinAIError)
                             else str(error)
                         )
+                        if code in CONTEXT_LOSS_CODES:
+                            emit_game_context_unavailable(events)
                         if events is not None:
                             events("error", code)
                         print(
@@ -261,6 +285,7 @@ def main(
         return 0
     except (HomeError, MartinAIError) as error:
         code = error.code if isinstance(error, MartinAIError) else str(error)
+        emit_game_context_unavailable(events)
         if events is not None:
             events("error", code)
         print(
@@ -269,6 +294,7 @@ def main(
         )
         return 1
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        emit_game_context_unavailable(events)
         if events is not None:
             events("error", "local_runtime_error")
         print(

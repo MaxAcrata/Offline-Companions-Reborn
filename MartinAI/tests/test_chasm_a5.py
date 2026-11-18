@@ -43,6 +43,7 @@ def memory(tmp_path):
         (identity.world_uid, 7, identity.companion_id),
         "CURRENT_SNAPSHOT={}",
     )
+    bridge.current_details.return_value = (*bridge.current.return_value, {}, False)
     dialogue = MemoryDialogue(homes, identity, bridge, None)
     dialogue.chasm = MemoryEngine(dialogue)
     dialogue.prepare_storage()

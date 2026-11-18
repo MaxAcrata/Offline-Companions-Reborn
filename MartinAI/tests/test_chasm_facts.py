@@ -283,6 +283,7 @@ def dialogue(store):
 
     bridge = Mock()
     bridge.current.return_value = (("world", 7, "npc"), "CURRENT_SNAPSHOT={}")
+    bridge.current_details.return_value = (*bridge.current.return_value, {}, False)
     dialogue = MemoryDialogue(store.homes, store.identity, bridge, None)
     dialogue.chasm = MemoryEngine(dialogue)
     dialogue.prepare_storage()
@@ -332,6 +333,11 @@ def test_local_fact_commands_never_reach_chasm(dialogue):
 
 def test_binding_mismatch_blocks_fact_write(dialogue):
     dialogue.bridge.current.return_value = (("other", 7, "npc"), "context")
+    dialogue.bridge.current_details.return_value = (
+        *dialogue.bridge.current.return_value,
+        {},
+        False,
+    )
     with pytest.raises(HomeError, match="binding_changed"):
         dialogue.fact_command("/remember key=value")
     assert not dialogue.facts.path.exists()
@@ -354,6 +360,7 @@ def test_one_shot_recall_does_not_start_backend(store, monkeypatch, capsys):
     store.remember("слово", "БРУСНИКА")
     bridge = Mock()
     bridge.current.return_value = (("world", 7, "npc"), "context")
+    bridge.current_details.return_value = (*bridge.current.return_value, {}, False)
     monkeypatch.setattr(cli, "LocalJSON", Mock(return_value=bridge))
     monkeypatch.setattr(cli, "MemoryHomes", lambda _: store.homes)
     backend = Mock(side_effect=AssertionError("model not needed"))

@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from .chasm_memory_policy import HomeError
-from .chasm_text import snapshot
+from .chasm_text import snapshot, snapshot_facts
 from .client import _reject_constant, _strict_object
 
 CHAT = re.compile(r"a3-[0-9a-f]{64}-[0-9a-f]{32}")
@@ -132,6 +132,14 @@ class LocalJSON:
         if self._token is None:
             raise HomeError("bridge_client_required")
         return snapshot(
+            self.request("GET", "/v1/health"), self.request("GET", "/v1/state")
+        )
+
+    def current_details(self):
+        """Validated snapshot plus facts/telemetry flag for diagnostics."""
+        if self._token is None:
+            raise HomeError("bridge_client_required")
+        return snapshot_facts(
             self.request("GET", "/v1/health"), self.request("GET", "/v1/state")
         )
 

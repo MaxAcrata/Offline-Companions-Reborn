@@ -90,6 +90,7 @@ def dialogue(tmp_path):
     homes.initialize(identity)
     bridge = Mock()
     bridge.current.return_value = (("world", 7, "npc-id"), "CURRENT_SNAPSHOT={}")
+    bridge.current_details.return_value = (*bridge.current.return_value, {}, False)
     dialogue = PersistentDialogue(homes, identity, bridge, None)
     dialogue.chasm = Engine(dialogue)
     dialogue.prepare_storage()
@@ -138,6 +139,11 @@ def test_epoch_requires_explicit_choice(dialogue):
     dialogue.connect()
     chat = dialogue.load()["chat_id"]
     dialogue.bridge.current.return_value = (("world", 8, "npc-id"), "context")
+    dialogue.bridge.current_details.return_value = (
+        *dialogue.bridge.current.return_value,
+        {},
+        False,
+    )
     with pytest.raises(HomeError, match="new_epoch"):
         dialogue.connect()
     dialogue.connect(continue_history=True)
@@ -147,6 +153,7 @@ def test_epoch_requires_explicit_choice(dialogue):
 @pytest.mark.parametrize("stamp", [("other", 7, "npc-id"), ("world", 7, "other")])
 def test_binding_changed_blocks_creation(dialogue, stamp):
     dialogue.bridge.current.return_value = (stamp, "context")
+    dialogue.bridge.current_details.return_value = (stamp, "context", {}, False)
     with pytest.raises(HomeError, match="binding_changed"):
         dialogue.connect()
     assert dialogue.chasm.calls == []
@@ -154,10 +161,12 @@ def test_binding_changed_blocks_creation(dialogue, stamp):
 
 def test_epoch_changes_during_generate_discards_reply(dialogue):
     dialogue.connect()
-    dialogue.bridge.current.side_effect = [
+    turns = [
         (("world", 7, "npc-id"), "context"),
         (("world", 8, "npc-id"), "context"),
     ]
+    dialogue.bridge.current.side_effect = turns
+    dialogue.bridge.current_details.side_effect = [(*turn, {}, False) for turn in turns]
     with pytest.raises(HomeError, match="session_changed"):
         dialogue.ask("Привет")
     assert dialogue.load()["status"] == "pending"

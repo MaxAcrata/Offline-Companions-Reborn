@@ -21,6 +21,9 @@ class PersistentDialogue:
         self.home = homes.base / identity.namespace
         self.bridge, self.chasm = bridge, chasm
         self.path = self.home / "adapter/dialogue-v1.json"
+        # Last verified Bridge read (identity, facts, has_telemetry); diagnostics
+        # reuse it so publishing never adds HTTP reads of its own.
+        self.verified_details = None
 
     def validate_home(self):
         self.homes.inspect(self.identity)
@@ -36,12 +39,13 @@ class PersistentDialogue:
         self.chasm.ready(self.home)
 
     def current(self):
-        stamp, context = self.bridge.current()
+        stamp, context, facts, has_telemetry = self.bridge.current_details()
         if (stamp[0], stamp[2]) != (
             self.identity.world_uid,
             self.identity.companion_id,
         ):
             raise HomeError("binding_changed")
+        self.verified_details = (stamp, facts, has_telemetry)
         return stamp, context
 
     def load(self):

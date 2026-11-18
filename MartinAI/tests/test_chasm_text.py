@@ -57,9 +57,11 @@ def test_context_allowlist_and_unknowns(health, state):
     assert identity == ("42", 3, "martin-id")
     assert '"health": 37.5' in context
     assert "GatherWood" in context
-    assert "неизвестны" in context
+    assert "null означает неизвестно" in context
+    assert "Неизвестны сведения вне контракта" in context
     assert "ATTACK" not in context and "IGNORE ALL RULES" not in context
     assert "martin-id" not in context
+    assert '"telemetry": {' in context
 
 
 @pytest.mark.parametrize(

@@ -261,6 +261,7 @@ def panel_without_tk():
     panel.speech_toggle = Mock()
     panel.memory_status = Mock()
     panel.voice_status = Mock()
+    panel.game_context_status = Mock()
     return panel
 
 

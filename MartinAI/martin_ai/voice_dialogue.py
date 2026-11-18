@@ -17,6 +17,49 @@ from .ui_state import valid_choice
 
 PROJECT = Path(__file__).resolve().parents[1]
 PREFIX = "[VOICE] "
+GAME_CONTEXT_KEYS = {
+    "available",
+    "source",
+    "observed_at_utc",
+    "epoch",
+    "telemetry",
+    "selected_mode",
+    "in_combat",
+    "has_target",
+    "target_name",
+    "weapon_name",
+    "controllers_active",
+    "controllers_partial",
+    "harvest_state",
+    "resting",
+    "sleeping",
+    "rested",
+}
+
+
+def accept_memory_event(event) -> bool:
+    """Whitelist one JSON line from the memory child process."""
+    if not isinstance(event, dict):
+        return False
+    kind = event.get("kind")
+    value = event.get("value")
+    if kind in {
+        "output",
+        "prompt",
+        "phase",
+        "speech",
+        "speech_enabled",
+        "speech_reason",
+        "answer",
+        "notice",
+        "error",
+    }:
+        return isinstance(value, str)
+    if kind == "choice":
+        return valid_choice(value)
+    if kind == "game_context":
+        return isinstance(value, dict) and set(value) <= GAME_CONTEXT_KEYS
+    return False
 
 
 def child_environment():
@@ -190,27 +233,7 @@ class LocalProcess:
                 for line in process.stdout:
                     try:
                         event = json.loads(line)
-                        if isinstance(event, dict) and (
-                            (
-                                event.get("kind")
-                                in {
-                                    "output",
-                                    "prompt",
-                                    "phase",
-                                    "speech",
-                                    "speech_enabled",
-                                    "speech_reason",
-                                    "answer",
-                                    "notice",
-                                    "error",
-                                }
-                                and isinstance(event.get("value"), str)
-                            )
-                            or (
-                                event.get("kind") == "choice"
-                                and valid_choice(event.get("value"))
-                            )
-                        ):
+                        if accept_memory_event(event):
                             self.emit(event["kind"], event["value"])
                         else:
                             self.emit("warning", "Событие памяти пропущено.")

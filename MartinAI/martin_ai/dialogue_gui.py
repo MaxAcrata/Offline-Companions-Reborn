@@ -20,6 +20,7 @@ from .character_launcher import (
 )
 from .chasm_memory_policy import HomeError, read_json
 from .chasm_memory_store import atomic_json, home_lock
+from .game_context import CONTEXT_LOSS_CODES
 from .stt_quality import PROFILES, load_profile, profile_path, save_profile
 from .ui_state import (
     choice_for,
@@ -157,8 +158,12 @@ class Panel:
             tk.StringVar(),
             tk.StringVar(),
         )
+        self.game_context_status = tk.StringVar(value="Состояние Bridge: н/д")
         for variable in (self.memory_status, self.voice_status, self.speech_status):
             ttk.Label(body, textvariable=variable).pack(anchor="w")
+        ttk.Label(body, textvariable=self.game_context_status, wraplength=850).pack(
+            anchor="w"
+        )
         row = ttk.Frame(body)
         row.pack(fill="x", pady=10)
         ttk.Label(row, text="Микрофон:").pack(side="left", padx=(0, 6))
@@ -297,6 +302,8 @@ class Panel:
         threading.Thread(target=work, daemon=True).start()
 
     def start_memory(self):
+        self.restarting = False
+        self.invalidate_game_context()
         self.memory_generation += 1
         generation = self.memory_generation
         self.mode = "starting"
@@ -312,6 +319,7 @@ class Panel:
         if self.closing or self.restarting:
             return
         self.restarting = True
+        self.invalidate_game_context()
         self.mode = "stopping"
         self.admission.ready = False
         self.error_code = ""
@@ -452,6 +460,85 @@ class Panel:
                 button.pack(side="left", padx=(0, 6), pady=(5, 0))
                 self.choice_buttons.append(button)
 
+    def invalidate_game_context(self):
+        """Explicitly mark the last Bridge summary stale; never keep it 'fresh'."""
+        self.game_context_status.set(
+            "Состояние Bridge: недоступно / устарело (UNKNOWN)"
+        )
+
+    def apply_game_context(self, data):
+        """Whitelist Bridge diagnostic; never show tokens, raw state or LOS claims."""
+        allowed = {
+            "available",
+            "source",
+            "observed_at_utc",
+            "epoch",
+            "telemetry",
+            "selected_mode",
+            "in_combat",
+            "has_target",
+            "target_name",
+            "weapon_name",
+            "controllers_active",
+            "controllers_partial",
+            "harvest_state",
+            "resting",
+            "sleeping",
+            "rested",
+        }
+        if not isinstance(data, dict) or not set(data) <= allowed:
+            return
+        if data.get("available") is not True:
+            self.invalidate_game_context()
+            return
+        unknown = "н/д"
+
+        def flag(value):
+            if value is True:
+                return "да"
+            if value is False:
+                return "нет"
+            return unknown
+
+        observed = data.get("observed_at_utc")
+        if not isinstance(observed, str) or len(observed) > 40:
+            observed = unknown
+        else:
+            observed = observed[11:19] if len(observed) >= 19 else observed
+        epoch = data.get("epoch")
+        epoch_text = str(epoch) if type(epoch) is int else unknown
+        telemetry = "есть" if data.get("telemetry") is True else "нет"
+        mode = data.get("selected_mode")
+        if not isinstance(mode, str) or not mode or len(mode) > 80:
+            mode = unknown
+        target = data.get("target_name")
+        if data.get("has_target") is True and isinstance(target, str) and target:
+            target_text = target[:80]
+        elif data.get("has_target") is False:
+            target_text = "нет цели"
+        else:
+            target_text = unknown
+        controllers = data.get("controllers_active")
+        partial = data.get("controllers_partial") is True
+        if not isinstance(controllers, list):
+            active = unknown
+        elif controllers:
+            names = ",".join(str(x)[:16] for x in controllers if isinstance(x, str))[
+                :60
+            ]
+            active = (names + "+н/д") if names and partial else (names or unknown)
+        elif partial:
+            # "нет" is reserved for confirmed False across the whole tracked set.
+            active = unknown + " (частично)"
+        else:
+            active = "нет"
+        self.game_context_status.set(
+            f"Bridge · {observed} · эпоха: {epoch_text} · телеметрия: {telemetry} · "
+            f"бой: {flag(data.get('in_combat'))} · цель: {target_text} · "
+            f"режим: {mode} · работа: {active} · "
+            f"отдых: {flag(data.get('resting'))}"
+        )
+
     def handle(self, source, kind, value):
         if isinstance(source, tuple) and source[0] == "memory":
             if source[1] != self.memory_generation:
@@ -542,9 +629,22 @@ class Panel:
                         or "Фактов пока нет."
                     )
                 self.say("Память", value)
+            elif kind == "game_context":
+                # A stopping/closing process may still emit diagnostics; only a
+                # new permitted start may replace the stale marker again.
+                if (
+                    isinstance(value, dict)
+                    and not self.closing
+                    and not self.restarting
+                    and self.mode not in {"stopping", "stopped"}
+                ):
+                    self.apply_game_context(value)
             elif kind == "error":
+                if value in CONTEXT_LOSS_CODES:
+                    self.invalidate_game_context()
                 self.show_error(value)
             elif kind == "stopped":
+                self.invalidate_game_context()
                 self.mode = "stopped"
                 self.admission.ready = False
                 self.off()
@@ -820,6 +920,7 @@ class Panel:
             self.memory.stop()
             self.mode = "stopped"
             self.memory_generation += 1
+            self.invalidate_game_context()
             self.show_error("queue_overflow")
         for _ in range(200):
             try:
