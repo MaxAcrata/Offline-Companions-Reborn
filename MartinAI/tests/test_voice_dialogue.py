@@ -244,6 +244,15 @@ def panel_without_tk():
     panel.cancel_reason = ""
     panel.choice = None
     panel.last_rejected_utterance = None
+    from martin_ai.engine_settings import defaults
+
+    panel.engine_settings = defaults()
+    panel.engine_testing = False
+    panel.engine_combo = Mock()
+    panel.engine_apply = Mock()
+    panel.engine_setup = Mock()
+    panel.engine_test = Mock()
+    panel.engine_model_text = Mock()
     panel.quality_profile = "baseline"
     panel.quality_combo = Mock()
     panel.phase_history = []

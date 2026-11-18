@@ -169,12 +169,14 @@ def main(
             chasm = MemoryClient(args.chasm_port)
             dialogue = MemoryDialogue(homes, identity, bridge, chasm)
             dialogue.prepare_storage()
-            with (
-                Backends(
-                    project, home, args.tools, chasm, args.llm_port, args.gpu_layers
-                ).run(),
-                ExitStack() as resources,
-            ):
+            backends = Backends(
+                project, home, args.tools, chasm, args.llm_port, args.gpu_layers
+            )
+            if events is not None:
+                from .engine_settings import public_error
+
+                backends.on_notice = lambda code: events("notice", public_error(code))
+            with backends.run(), ExitStack() as resources:
                 dialogue.connect(
                     new_conversation=args.new_conversation,
                     continue_history=args.continue_history,

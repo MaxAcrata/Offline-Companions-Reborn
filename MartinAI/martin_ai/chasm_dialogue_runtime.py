@@ -24,7 +24,7 @@ def digest(path: Path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_assets(project: Path, tools: Path):
+def verify_assets(project: Path, tools: Path, *, local=True):
     """Validate model/exe and executable llama modules against pinned ZIPs."""
     assets = read_json(project / "chasm/runtime-assets.json")
     if assets["chasm_commit"] != CHASM_SHA:
@@ -34,6 +34,8 @@ def verify_assets(project: Path, tools: Path):
     model = tools / "Qwen3.5-4B-Q4_K_M.gguf"
     if digest(chasm) != assets["chasm_portable_exe_sha256"]:
         raise HomeError("chasm_hash_mismatch")
+    if not local:
+        return chasm.resolve(), None, None
     entries = {item["name"]: item for item in assets["assets"]}
     if digest(model) != entries[model.name]["sha256"]:
         raise HomeError("model_hash_mismatch")
@@ -197,6 +199,7 @@ class Backends:
             raise HomeError("invalid_backend_options")
         self.project, self.home, self.tools = project, home, tools
         self.chasm, self.llm_port, self.gpu_layers = chasm, llm_port, gpu_layers
+        self.on_notice = None
 
     @contextlib.contextmanager
     def run(self):
@@ -205,7 +208,16 @@ class Backends:
         if self.chasm.port == self.llm_port:
             raise HomeError("ports_must_differ")
         with home_lock(self.home.parent / ".backend.lock"):
-            chasm_exe, llama_exe, model = verify_assets(self.project, self.tools)
+            from .engine_settings import get_key, load
+
+            engine = load(self.project)
+            cloud = engine["mode"] == "openai"
+            api_key = get_key() if cloud else None
+            chasm_exe, llama_exe, model = (
+                verify_assets(self.project, self.tools, local=False)
+                if cloud
+                else verify_assets(self.project, self.tools)
+            )
             tasklist = Path(os.environ["SystemRoot"]) / "System32/tasklist.exe"
             listing = subprocess.run(
                 [
@@ -256,39 +268,53 @@ class Backends:
                         job.assign(child)
                         return child
 
-                    llama = start(
-                        llama_exe,
-                        [
-                            "-m",
-                            str(model),
-                            "--host",
-                            "127.0.0.1",
-                            "--port",
-                            str(self.llm_port),
-                            "-c",
-                            "4096",
-                            "-ngl",
-                            str(self.gpu_layers),
-                            "--parallel",
-                            "1",
-                            "-n",
-                            "384",
-                            "--jinja",
-                            "--reasoning",
-                            "off",
-                            "--chat-template-file",
-                            str(self.project / "chasm/qwen35-chasm.jinja"),
-                        ],
-                        "llama",
-                    )
-                    from .chasm_dialogue_transport import LocalJSON
+                    if cloud:
+                        from .openai_relay import OpenAIRelay
 
-                    self.wait(
-                        lambda: LocalJSON(self.llm_port, timeout=2).request(
-                            "GET", "/health"
-                        ),
-                        llama,
-                    )
+                        relay = stack.enter_context(
+                            OpenAIRelay(
+                                self.llm_port,
+                                engine["model"],
+                                api_key,
+                                protected=(os.environ.get("MARTINBRIDGE_TOKEN", ""),),
+                                on_error=self.on_notice,
+                            )
+                        )
+                        env["CHASM_LLM_ENDPOINT"] = relay.endpoint
+                    else:
+                        llama = start(
+                            llama_exe,
+                            [
+                                "-m",
+                                str(model),
+                                "--host",
+                                "127.0.0.1",
+                                "--port",
+                                str(self.llm_port),
+                                "-c",
+                                "4096",
+                                "-ngl",
+                                str(self.gpu_layers),
+                                "--parallel",
+                                "1",
+                                "-n",
+                                "384",
+                                "--jinja",
+                                "--reasoning",
+                                "off",
+                                "--chat-template-file",
+                                str(self.project / "chasm/qwen35-chasm.jinja"),
+                            ],
+                            "llama",
+                        )
+                        from .chasm_dialogue_transport import LocalJSON
+
+                        self.wait(
+                            lambda: LocalJSON(self.llm_port, timeout=2).request(
+                                "GET", "/health"
+                            ),
+                            llama,
+                        )
                     server = start(chasm_exe, [], "chasm")
                     self.wait(lambda: self.chasm.ready(self.home), server)
                     yield

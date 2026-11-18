@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .engine_settings import ERRORS as ENGINE_ERRORS
+
 
 @dataclass(frozen=True)
 class Status:
@@ -68,6 +70,9 @@ ERRORS = {
         "переподключитесь без повтора вопроса."
     ),
 }
+
+
+ERRORS.update(ENGINE_ERRORS)
 
 
 def safe_code(code):

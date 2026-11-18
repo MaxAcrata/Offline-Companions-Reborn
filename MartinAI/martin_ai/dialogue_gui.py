@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+from . import engine_settings as engines
 from .character_launcher import (
     any_voice_gui,
     bridge_credentials,
@@ -21,6 +22,7 @@ from .character_launcher import (
 from .chasm_memory_policy import HomeError, read_json
 from .chasm_memory_store import atomic_json, home_lock
 from .game_context import CONTEXT_LOSS_CODES
+from .gui_clipboard import ClipboardActions
 from .stt_quality import PROFILES, load_profile, profile_path, save_profile
 from .ui_state import (
     choice_for,
@@ -57,6 +59,8 @@ class Panel:
         self.last_stage_title = ""
         self.choice = None
         self.quality_profile = load_profile(profile_path(PROJECT))
+        self.engine_settings = engines.load(PROJECT)
+        self.engine_testing = False
         self.last_rejected_utterance = None
         self.phase_history = []
         self.admission = VoiceAdmission()
@@ -86,6 +90,124 @@ class Panel:
         self.refresh()
         self.start_memory()
         self.root.after(100, self.poll)
+
+    def engine_idle(self):
+        return (
+            not self.closing
+            and not self.restarting
+            and not self.starting
+            and not self.voice.active
+            and not self.engine_testing
+            and self.mode not in {"busy", "command", "starting", "stopping"}
+        )
+
+    def configure_engine(self):
+        if not self.engine_idle():
+            return
+        from .engine_dialog import EngineDialog
+
+        dialog = EngineDialog(self.root, PROJECT)
+        if dialog.result is not None:
+            self.engine_settings = dialog.result
+            self.engine_model_text.set("OpenAI: " + dialog.result["model"])
+            self.say(
+                "Система",
+                "Настройки OpenAI сохранены. Примените движок для перезапуска backend.",
+            )
+
+    def apply_engine(self):
+        if not self.engine_idle():
+            return
+        index = self.engine_combo.current()
+        if not 0 <= index < len(engines.MODES):
+            return
+        mode = list(engines.MODES)[index]
+        candidate = dict(
+            self.engine_settings, mode=mode, cloud_consent=mode == "openai"
+        )
+        try:
+            if mode == "openai":
+                # Check the key before stopping the working backend.
+                engines.get_key()
+                if not messagebox.askyesno(
+                    "OpenAI API",
+                    (
+                        "В OpenAI будут передаваться текст вопросов, "
+                        "история разговора, "
+                        "карточка Martin, факты, дневник и игровой контекст, "
+                        "в том числе при ручной рефлексии.\n\n"
+                        "Аудио остаётся локальным. Запросы платные. "
+                        "Автоматического перехода между движками и повторов нет.\n\n"
+                        "Включить OpenAI и перезапустить backend с сохранением памяти?"
+                    ),
+                    parent=self.root,
+                ):
+                    self.engine_combo.current(
+                        list(engines.MODES).index(self.engine_settings["mode"])
+                    )
+                    return
+            engines.save(PROJECT, candidate)
+        except (HomeError, OSError) as error:
+            self.engine_combo.current(
+                list(engines.MODES).index(self.engine_settings["mode"])
+            )
+            self.say("Система", engines.public_error(str(error)))
+            return
+        self.engine_settings = candidate
+        self.say(
+            "Система",
+            "Выбран движок: "
+            + engines.MODES[mode]
+            + ". Переподключаюсь; предыдущий вопрос не повторяется.",
+        )
+        self.reconnect()
+
+    def test_engine(self):
+        if not self.engine_idle():
+            return
+        try:
+            key = engines.get_key()
+        except HomeError as error:
+            self.say("Система", engines.public_error(str(error)))
+            return
+        if not messagebox.askyesno(
+            "Проверка OpenAI",
+            (
+                "Выполнить один платный API-запрос с фразой "
+                "«Ответь одним словом: готово»? "
+                "История и игровой контекст в проверку не входят."
+            ),
+            parent=self.root,
+        ):
+            return
+        self.engine_testing = True
+        model = self.engine_settings["model"]
+
+        def work():
+            from .openai_relay import complete
+
+            try:
+                complete(
+                    {
+                        "model": model,
+                        "messages": [
+                            {"role": "user", "content": "Ответь одним словом: готово"}
+                        ],
+                        "stream": False,
+                        "max_completion_tokens": 128,
+                        "store": False,
+                    },
+                    key,
+                )
+                self.emit(
+                    "engine_test",
+                    "ok",
+                    "OpenAI: тестовый ответ получен. Игровой контекст не отправлялся.",
+                )
+            except HomeError as error:
+                self.emit("engine_test", "error", engines.public_error(str(error)))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def load_microphone(self):
         if self.path.exists():
@@ -199,6 +321,32 @@ class Panel:
             controls, text="Остановить речь", command=lambda: self.send("/speech stop")
         )
         self.stop_button.pack(side="right", padx=6)
+        engine_row = ttk.Frame(body)
+        engine_row.pack(fill="x", pady=(0, 8))
+        ttk.Label(engine_row, text="Движок:").pack(side="left", padx=(0, 6))
+        self.engine_combo = ttk.Combobox(
+            engine_row, state="readonly", values=list(engines.MODES.values()), width=24
+        )
+        self.engine_combo.current(
+            list(engines.MODES).index(self.engine_settings["mode"])
+        )
+        self.engine_combo.pack(side="left")
+        self.engine_apply = ttk.Button(
+            engine_row, text="Применить движок", command=self.apply_engine
+        )
+        self.engine_apply.pack(side="left", padx=6)
+        self.engine_setup = ttk.Button(
+            engine_row, text="Настроить OpenAI", command=self.configure_engine
+        )
+        self.engine_setup.pack(side="left")
+        self.engine_test = ttk.Button(
+            engine_row, text="Проверить API", command=self.test_engine
+        )
+        self.engine_test.pack(side="left", padx=6)
+        self.engine_model_text = tk.StringVar(
+            value="OpenAI: " + self.engine_settings["model"]
+        )
+        ttk.Label(body, textvariable=self.engine_model_text).pack(anchor="w")
         self.choice_frame = ttk.Frame(body)
         self.choice_frame.pack(fill="x", pady=(0, 6))
         self.choice_hint = tk.StringVar()
@@ -218,6 +366,7 @@ class Panel:
         row.pack(fill="x", pady=(8, 0))
         self.entry = ttk.Entry(row, font=("Segoe UI", 11))
         self.entry.pack(side="left", fill="x", expand=True)
+        ClipboardActions(self.entry, editable=True)
         self.entry.bind("<Return>", lambda _: self.submit_entry())
         self.send_button = ttk.Button(row, text="Отправить", command=self.submit_entry)
         self.send_button.pack(side="right", padx=(6, 0))
@@ -250,6 +399,7 @@ class Panel:
             relief="flat",
             state="disabled",
         )
+        ClipboardActions(text)
         scrollbar = ttk.Scrollbar(frame, command=text.yview)
         text.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -657,6 +807,10 @@ class Panel:
                     self.show_error("transport_failed")
             else:
                 self.write(value)
+        elif source == "engine_test":
+            self.engine_testing = False
+            if not self.closing:
+                self.say("Система", value)
         elif source == "devices":
             self.scanning = False
             if kind == "ok":
@@ -881,6 +1035,10 @@ class Panel:
         self.reconnect_button.configure(state="normal" if idle else "disabled")
         self.send_button.configure(state="normal" if ready else "disabled")
         self.entry.configure(state="normal" if ready else "disabled")
+        engine_idle = self.engine_idle()
+        self.engine_combo.configure(state="readonly" if engine_idle else "disabled")
+        for button in (self.engine_apply, self.engine_setup, self.engine_test):
+            button.configure(state="normal" if engine_idle else "disabled")
         self.speech_button.configure(state="normal" if ready else "disabled")
         self.stop_button.configure(state="normal" if ready else "disabled")
         for button in self.choice_buttons:
