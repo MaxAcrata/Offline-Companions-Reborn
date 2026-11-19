@@ -1,0 +1,13 @@
+{
+  "model": "v5_4_ru",
+  "url": "https://models.silero.ai/models/tts/ru/v5_4_ru.pt",
+  "sha256": "10642dda88b3e2dd1685bf974253447bcf3c95333213d3e34f516ceab85580cc",
+  "bytes": 145412956,
+  "speaker": "aidar",
+  "device": "cpu",
+  "threads": 2,
+  "supported_speakers": [
+    "aidar",
+    "xenia"
+  ]
+}

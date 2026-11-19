@@ -1,0 +1,16 @@
+{
+  "task_id": "A12-I0-I1-DRYRUN",
+  "mode": "manual",
+  "developer": "mimo",
+  "reviewer": "codex",
+  "stage": "awaiting_user",
+  "review_cycle": 2,
+  "max_review_cycles": 3,
+  "handoff_revision": 2,
+  "base_commit": "7d4146091bc6343eaba27795091a2b0be86c2796",
+  "branch": "codex/a12-unified-voice",
+  "project_root": "D:\\Projects\\Ai-character-A12",
+  "handoff_reference": "MartinAI/chasm/A12_MIMO_HANDOFF_RU.md",
+  "last_verdict": "READY",
+  "review_reference": "MartinAI/chasm/A12_CODEX_AUDIT_RU.md"
+}

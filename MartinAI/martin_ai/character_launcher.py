@@ -349,6 +349,9 @@ def main(argv=None, *, events=None):
             if not args.no_speech:
                 from .dialogue_speech import for_dialogue
 
+                if os.environ.get("MARTIN_A12_REMOTE_SPEECH") == "1":
+                    from .remote_speech import for_dialogue
+
                 speech_options["speech_factory"] = lambda dialogue: for_dialogue(
                     project,
                     Path(settings["voice_project"]),

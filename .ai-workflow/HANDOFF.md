@@ -1,3 +1,49 @@
+# A12-LIVE-I1-I4-SILERO — developer Codex handoff revision 1
+
+Full handoff: [A12_CODEX_IMPLEMENTATION_HANDOFF_RU.md](../MartinAI/chasm/A12_CODEX_IMPLEMENTATION_HANDOFF_RU.md).
+
+SHA-256: bb39bf35e0225441506bd5deb42352ca98157c20925439c1c01d730041b3e63b
+
+User authorized a local commit and waived MiMo audit on 2026-11-19. Live review was not performed; incomplete I5 and risks remain explicit. No push/merge/deploy.
+
+---
+
+## Historical offline handoff
+
+# A12-I0-I1-DRYRUN — MiMo handoff, revision 2 (19.11.2026)
+
+Сдача: [MartinAI/chasm/A12_MIMO_HANDOFF_RU.md](../MartinAI/chasm/A12_MIMO_HANDOFF_RU.md)
+(SHA-256 `df6e758f5fef5c17718eff58cc2e78c0332fc2b31948f88a2be40979db4f4231`).
+Контракт: [MartinAI/chasm/A12_CONTRACT_RU.md](../MartinAI/chasm/A12_CONTRACT_RU.md).
+
+Revision 2 — ответ на аудит Codex цикл 1 (NOT READY): R1, R2, R3 — **fixed**
+(доказательства и имена тестов в сдаче). Попутно устранён детерминированный
+краш `pytest -q` (`STATUS_BREAKPOINT` в tcl86t.dll: GC в reader-потоке
+`subprocess` трогал Tcl/Tk-объекты существующих невидимых Tk-тестов);
+защита — локальное отключение автоматического GC вокруг `subprocess.run` в
+`test_integration_*`-хелперах, существующие Tk-тесты не изменялись.
+
+Идентичность diff: ветка `codex/a12-unified-voice`, HEAD = база
+`7d4146091bc6343eaba27795091a2b0be86c2796`, изменения не закоммичены.
+Diff = `MartinAI/martin_integration/` (в rev 2 изменён только `protocol.py`),
+`MartinAI/tests/test_integration_*.py` (в rev 2 изменены `test_integration_protocol.py`,
+`test_integration_cli.py`, `test_integration_contract.py`), документы A12 в
+`MartinAI/chasm/` + состояние этого workflow. Существующие `martin_ai/`,
+`MartinVoice/`, MartinBridge, OCRS, `src/`, `tools/`, DLL, BAT не изменены.
+SHA-256 всех файлов перечислены в сдаче.
+
+Проверки (новый прогон, не заменяющий результаты цикла 1): pytest
+**1007 passed / 0 failed / 0 skipped** (767 база + 240 test_integration_*),
+ruff check/format, bandit, `git diff --check` — все exit 0. READY только к
+повторному аудиту I0/I1 offline; dry-run не является полной интеграцией A12
+и не доказывает реальный STT. Reviewer: Codex. Review cycle остаётся 1 (ведёт
+reviewer). Код заморожен до аудита.
+
+
+---
+
+## Historical (CHASM-BRIDGE-02, superseded in this worktree)
+
 # CHASM-BRIDGE-02 — MiMo handoff
 
 Review commit 11e2084 against base 48806e8 in this worktree only.

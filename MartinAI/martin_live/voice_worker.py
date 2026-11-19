@@ -1,0 +1,522 @@
+"""A12 owned worker. Bootstrap isolates COMBAT imports from memory's martin_ai."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import queue
+import sys
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[1]
+COMBAT = Path("D:/Projects/Offline-Companions-Reborn/COMBAT-VOICE-01")
+MAX_CONTROL = 32768
+
+
+def bootstrap():
+    manifest = json.loads(
+        (PROJECT / "chasm/A7_COMBAT_COMPAT.json").read_text(encoding="utf-8")
+    )
+    for name, expected in manifest["sha256"].items():
+        if hashlib.sha256((COMBAT / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("combat_files_changed")
+    assets = json.loads(
+        (PROJECT / "chasm/A12_ASSETS_LOCK.json").read_text(encoding="utf-8")
+    )
+    for name, expected in assets.items():
+        if hashlib.sha256((COMBAT / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("voice_assets_changed")
+    # This script is entered by path; no A11 martin_ai has been imported.
+    if "martin_ai" in sys.modules:
+        raise RuntimeError("mixed_packages")
+    sys.path[:0] = [str(COMBAT / "MartinAI"), str(COMBAT / "MartinVoice"), str(PROJECT)]
+
+
+def identity(client):
+    health, state = client.health(), client.state()
+    if (
+        health.get("transport") != "ready"
+        or state.get("stale") is not False
+        or any(x.get("game_session") != "active" for x in (health, state))
+        or (health.get("world_uid"), health.get("session_epoch"))
+        != (state.get("world_uid"), state.get("session_epoch"))
+    ):
+        raise ValueError("state_unavailable")
+    binding, npc = state.get("binding") or {}, state.get("companion") or {}
+    age = (
+        datetime.now(UTC)
+        - datetime.fromisoformat(state["observed_at_utc"].replace("Z", "+00:00"))
+    ).total_seconds()
+    if (
+        binding.get("status") != "bound"
+        or npc.get("alive") is not True
+        or not -2 <= age <= 2
+    ):
+        raise ValueError("binding_unavailable")
+    world, epoch, cid = (
+        state.get("world_uid"),
+        state.get("session_epoch"),
+        binding.get("companion_id"),
+    )
+    if (
+        not isinstance(world, str)
+        or not world
+        or type(epoch) is not int
+        or not isinstance(cid, str)
+        or not cid
+    ):
+        raise ValueError("binding_unavailable")
+    return {"world_uid": world, "session_epoch": str(epoch), "companion_id": cid}
+
+
+class Backend:
+    def __init__(self, synth):
+        self.synth = synth
+        self.lock = threading.Lock()
+        self.ready = False
+        self.failed = False
+
+    def load(self):
+        with self.lock:
+            if self.failed:
+                raise RuntimeError("speech_unavailable")
+            if not self.ready:
+                try:
+                    self.synth.load()
+                except Exception:
+                    self.failed = True
+                    raise
+                self.ready = True
+
+    def synthesize(self, text, language):
+        self.load()
+        with self.lock:
+            return self.synth.synthesize(text, language)
+
+    def close(self):
+        close = getattr(self.synth, "close", None)
+        if close:
+            close()
+
+
+class Worker:
+    def __init__(self, config):
+        from martin_voice import command_dispatch as dispatch
+        from martin_voice import main as runtime
+        from martin_voice.audio_output import WavPlayer
+        from martin_voice.config import load_config
+        from martin_voice.gui_instance import GuiInstance
+        from martin_voice.playback_arbiter import PlaybackArbiter
+
+        from martin_live.live_policy import LivePolicy
+        from martin_live.silero import SileroSynthesizer
+
+        self.runtime, self.dispatch = runtime, dispatch
+        self.policy = LivePolicy()
+        self.mic_stop, self.closed = threading.Event(), threading.Event()
+        self.mic_thread = None
+        self.speech_queue = queue.Queue(maxsize=1)
+        self.output_lock = threading.Lock()
+        self.pending_commands = {}
+        self.context = threading.local()
+        self.captured = (0, None, "unavailable", False)
+        self.utterances = {}
+        self.guard = GuiInstance(COMBAT / "MartinVoice")
+        if not self.guard.acquire():
+            raise ValueError("voice_conflict")
+        self.cfg = load_config(COMBAT / "MartinVoice/config.json")
+        self.cfg.command_enabled = True
+        self.cfg.reply_enabled = False
+        self.cfg.tts_enabled = True
+        self.cfg.tts_backend = "piper"
+        self.cfg.combat_voice_enabled = True
+        self.cue = False
+        self.speech_enabled = True
+        self.cfg.llm_base_url = ""
+        # Environment variable name; no secret value in source.
+        self.cfg.command_bridge_token_env = "MARTINBRIDGE_TOKEN"  # nosec B105
+        self.cfg.command_bridge_port = config["port"]
+        self.cfg.output_dir = str(PROJECT / ".chasm-memory-a7/dialogue-recordings")
+        self.cfg.output_device = config.get("output_device")
+        mode = config["tts"]
+        if mode == "piper":
+            synth = runtime._build_tts(self.cfg)
+        elif mode in {"silero", "silero_xenia"}:
+            synth = SileroSynthesizer(
+                PROJECT, speaker="aidar" if mode == "silero" else "xenia"
+            )
+        else:
+            raise ValueError("invalid_tts")
+        if synth is None:
+            raise ValueError("speech_unavailable")
+        self.backend = Backend(synth)
+        # Warm native Piper/ONNX on the process main thread, never a helper.
+        # GUI stays responsive because it lives in another process.
+        try:
+            self.backend.load()
+        except Exception:
+            self.emit("speech", value="error")
+        self.player = PlaybackArbiter(WavPlayer(device=self.cfg.output_device))
+        self.player.start()
+        self.install()
+        self.speaker = threading.Thread(target=self.speech_loop, daemon=True)
+        self.watcher = threading.Thread(target=self.watch, daemon=True)
+        self.speaker.start()
+        self.watcher.start()
+        self.emit("worker_ready")
+
+    def emit(self, stage, **fields):
+        from martin_voice.voice_events import emit
+
+        emit(stage, **fields)
+
+    def fresh(self, expected):
+        if expected is None or self.closed.is_set():
+            return False
+        try:
+            client = self.raw_client(
+                os.environ.get("MARTINBRIDGE_TOKEN", ""),
+                port=self.cfg.command_bridge_port,
+                timeout=1,
+            )
+            return identity(client) == expected
+        except Exception:
+            return False
+
+    def install(self):
+        worker = self
+        runtime, dispatch = self.runtime, self.dispatch
+        self.raw_client = dispatch.BridgeClient
+        raw = self.raw_client
+
+        class FencedClient(raw):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.expected = getattr(worker.context, "expected", None)
+                self.generation = getattr(worker.context, "generation", None)
+
+            def _request(self, method, path, **kwargs):
+                if method == "POST":
+                    if not worker.policy.command_valid(
+                        self.generation, self.expected
+                    ) or not worker.fresh(self.expected):
+                        raise dispatch.MartinAIError(
+                            "session_changed", "Command blocked by current binding."
+                        )
+                return super()._request(method, path, **kwargs)
+
+        dispatch.BridgeClient = FencedClient
+        original_dispatch = dispatch.CommandDispatcher
+
+        class FencedDispatcher(original_dispatch):
+            def _dispatch(self, job):
+                expected = worker.pending_commands.pop(job.utterance, None)
+                if (
+                    expected is None
+                    or not worker.policy.command_valid(*expected)
+                    or not worker.fresh(expected[1])
+                ):
+                    worker.emit(
+                        "not_sent", utterance=job.utterance, reason="stale_context"
+                    )
+                    return
+                worker.context.generation, worker.context.expected = expected
+                super()._dispatch(job)
+
+            @staticmethod
+            def _context_still_current(client, receipt):
+                return (
+                    worker.policy.command_valid(client.generation, client.expected)
+                    and worker.fresh(client.expected)
+                    and receipt.get("session_epoch")
+                    == int(client.expected["session_epoch"])
+                )
+
+        runtime.CommandDispatcher = FencedDispatcher
+        runtime._build_tts = lambda cfg: self.backend
+
+        # Runtime's mic session borrows the existing output; it never owns/closes it.
+        class BorrowedPlayer:
+            def __getattr__(self, name):
+                return getattr(worker.player, name)
+
+            def offer(self, job):
+                if (
+                    job.high
+                    and not worker.cue
+                    or not job.high
+                    and not worker.speech_enabled
+                ):
+                    return False
+                if job.high:
+                    original_valid = job.valid
+                    session = worker.policy.session
+                    job.valid = lambda: original_valid() and worker.fresh(session)
+                return worker.player.offer(job)
+
+            def start(self):
+                pass
+
+            def close(self):
+                pass
+
+        import martin_voice.playback_arbiter as arbiter
+
+        runtime.WavPlayer = lambda **kwargs: None
+        arbiter.PlaybackArbiter = lambda unused: BorrowedPlayer()
+
+        def stdin_loop(events, **kwargs):
+            worker.mic_stop.wait()
+            events.put(("cmd", "quit"))
+
+        runtime._stdin_loop = stdin_loop
+        original_ptt = runtime.PttController
+
+        def controller(*args, **kwargs):
+            original = kwargs["on_event"]
+
+            def event(name, payload):
+                if name == "recording_started":
+                    worker.captured = worker.policy.begin()
+                    worker.player.abort()
+                    worker.emit("recording_started")
+                elif name == "recording_stopped" and payload.get("path"):
+                    if len(worker.utterances) >= 256:
+                        worker.utterances.pop(next(iter(worker.utterances)))
+                    worker.utterances[Path(payload["path"]).name] = worker.captured
+                original(name, payload)
+
+            kwargs["on_event"] = event
+            return original_ptt(*args, **kwargs)
+
+        runtime.PttController = controller
+
+        def result(value, reply=None, dispatcher=None):
+            if isinstance(value, runtime.TranscriberError) or value.empty:
+                worker.emit("recognition_empty")
+                return
+            captured = worker.utterances.pop(
+                value.path.name, (0, None, "unavailable", False)
+            )
+            decision = worker.policy.route(value, captured)
+            worker.emit(
+                "route",
+                utterance=value.path.name,
+                **{k: decision[k] for k in ("route", "reason", "intent")},
+            )
+            worker.emit(
+                "recognized",
+                utterance=value.path.name,
+                text=value.text,
+                language=value.language,
+                stt_ms=value.processing_s * 1000,
+            )
+            if decision["route"] == "command_candidate" and dispatcher is not None:
+                if len(worker.pending_commands) >= 256:
+                    worker.pending_commands.pop(next(iter(worker.pending_commands)))
+                worker.pending_commands[value.path.name] = (captured[0], captured[1])
+                dispatcher.submit(value.text, utterance_id=value.path.name)
+            elif decision["route"] == "dialogue_candidate":
+                worker.emit("dialogue", utterance=value.path.name, text=value.text)
+
+        runtime._on_transcription_result = result
+
+    def mic(self, saved, profile):
+        from martin_voice.audio_input import list_input_devices
+        from martin_voice.gui_devices import resolve
+        from martin_voice.speech.transcriber import TranscriptionResult, validate_wav
+
+        from martin_live.ru_quality import RussianTranscriber
+
+        self.cfg.device = resolve(saved, list_input_devices(16000, 1)).index
+        # Native model modules initialize in the dedicated process, never the GUI.
+        import faster_whisper  # noqa: F401
+
+        if profile == "noise":
+            from faster_whisper.vad import get_vad_model
+
+            get_vad_model()
+        original = self.runtime.SpeechTranscriber
+        self.runtime.SpeechTranscriber = lambda **kwargs: RussianTranscriber(
+            original,
+            validate_wav,
+            TranscriptionResult,
+            profile,
+            lambda stage, *args, **fields: self.emit(stage, **fields),
+            **kwargs,
+        )
+        try:
+            self.runtime.run_app(self.cfg, managed=True)
+        finally:
+            self.runtime.SpeechTranscriber = original
+
+    def mic_run(self, saved, profile):
+        try:
+            self.mic(saved, profile)
+        except Exception:
+            self.emit("recording_error")
+        finally:
+            self.emit("mic_off")
+
+    def stop_mic(self):
+        self.policy.invalidate()
+        self.player.abort()
+        self.mic_stop.set()
+
+    def control(self, frame):
+        kind = frame.get("type")
+        if kind == "bind":
+            self.policy.bind(frame["session"])
+            self.player.abort()
+        elif kind == "status":
+            if (
+                type(frame.get("commands")) is not bool
+                or type(frame.get("cue")) is not bool
+                or frame.get("memory") not in {"ready", "busy", "unavailable"}
+            ):
+                raise ValueError("invalid_status")
+            self.policy.commands = frame["commands"]
+            self.policy.memory = frame["memory"]
+            self.cue = frame["cue"]
+            if type(frame.get("speech")) is not bool:
+                raise ValueError("invalid_speech_status")
+            self.speech_enabled = frame["speech"]
+            if not self.speech_enabled:
+                self.player.abort()
+        elif kind == "mic_on":
+            if self.mic_thread is not None and self.mic_thread.is_alive():
+                if self.mic_stop.is_set():
+                    self.mic_thread.join()
+                else:
+                    return
+            if frame.get("profile") not in {"baseline", "noise"}:
+                raise ValueError("invalid_profile")
+            self.mic_stop.clear()
+            self.mic_thread = threading.Thread(
+                target=self.mic_run,
+                args=(frame["microphone"], frame["profile"]),
+                daemon=True,
+            )
+            self.mic_thread.start()
+        elif kind == "mic_off":
+            self.stop_mic()
+        elif kind == "turn":
+            turn = frame["turn"]
+            if not isinstance(turn, str) or not 1 <= len(turn) <= 128:
+                raise ValueError("invalid_turn")
+            self.policy.invalidate()
+            self.policy.turn = turn
+            self.player.abort()
+        elif kind == "cancel":
+            self.policy.invalidate()
+            self.player.abort()
+        elif kind == "speak":
+            text, turn, session = frame["text"], frame["turn"], frame["session"]
+            if not isinstance(text, str) or not 1 <= len(text) <= 4000:
+                raise ValueError("invalid_text")
+            if self.policy.speech_valid(turn, session):
+                try:
+                    self.speech_queue.put_nowait((text, turn, dict(session)))
+                except queue.Full:
+                    self.emit("speech", value="canceled")
+        else:
+            raise ValueError("unknown_control")
+
+    def speech_loop(self):
+        try:
+            self.emit("speech", value="loading")
+            self.backend.load()
+            self.emit("speech", value="idle")
+        except Exception:
+            self.emit("speech", value="error")
+        while not self.closed.is_set():
+            try:
+                text, turn, session = self.speech_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+
+            def valid(turn=turn, session=session):
+                return (
+                    self.speech_enabled
+                    and self.policy.speech_valid(turn, session)
+                    and self.fresh(session)
+                )
+
+            try:
+                if not valid():
+                    continue
+                self.emit("speech", value="synthesizing")
+                audio = self.backend.synthesize(text, "ru")
+                if valid():
+                    self.emit("speech", value="speaking")
+                    self.player.play_reply(audio, valid)
+                    self.emit("speech", value="idle")
+            except Exception:
+                self.emit("speech", value="error")
+
+    def watch(self):
+        while not self.closed.wait(1):
+            if self.policy.turn is not None and not self.fresh(self.policy.session):
+                self.policy.invalidate()
+                self.player.abort()
+                self.emit("speech", value="canceled")
+
+    def close(self):
+        self.closed.set()
+        self.stop_mic()
+        if self.mic_thread is not None:
+            self.mic_thread.join()
+        self.player.close()
+        self.speaker.join()
+        self.backend.close()
+        self.watcher.join()
+        self.guard.close()
+
+
+def read_frame():
+    line = sys.stdin.readline(MAX_CONTROL + 1)
+    if not line:
+        return None
+    if len(line.encode("utf-8")) > MAX_CONTROL or not line.endswith("\n"):
+        raise ValueError("oversize_control")
+    frame = json.loads(line)
+    if not isinstance(frame, dict):
+        raise ValueError("invalid_control")
+    return frame
+
+
+def main():
+    worker = None
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+        bootstrap()
+        if sys.argv[1:] == ["--check"]:
+            import martin_voice
+
+            import martin_ai
+
+            print(
+                json.dumps(
+                    {"combat_ai": martin_ai.__file__, "voice": martin_voice.__file__}
+                )
+            )
+            return 0
+        logging.basicConfig(level=logging.CRITICAL)
+        worker = Worker(read_frame())
+        while (frame := read_frame()) is not None:
+            worker.control(frame)
+        return 0
+    except Exception:
+        print('[VOICE] {"v":1,"stage":"worker_error"}', flush=True)
+        return 1
+    finally:
+        if worker is not None:
+            worker.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -55,6 +55,8 @@ def accept_memory_event(event) -> bool:
         "error",
     }:
         return isinstance(value, str)
+    if kind in {"speech_request", "speech_binding"}:
+        return isinstance(value, dict)
     if kind == "choice":
         return valid_choice(value)
     if kind == "game_context":
@@ -144,8 +146,9 @@ def resolve_index(saved, devices):
 
 
 class LocalProcess:
-    def __init__(self, kind, emit):
+    def __init__(self, kind, emit, *, environment=None):
         self.kind, self.emit = kind, emit
+        self.environment = environment or {}
         self.thread = None
         self.process = None
         self.stopping = threading.Event()
@@ -210,7 +213,7 @@ class LocalProcess:
             process = subprocess.Popen(
                 args,
                 cwd=PROJECT,
-                env=child_environment(),
+                env=dict(child_environment(), **self.environment),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

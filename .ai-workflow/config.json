@@ -1,0 +1,8 @@
+{
+  "task_id": "A12-I0-I1-DRYRUN",
+  "mode": "manual",
+  "developer": "mimo",
+  "reviewer": "codex",
+  "max_review_cycles": 3,
+  "note": "Task-local manual metadata; no automatic agent orchestration."
+}

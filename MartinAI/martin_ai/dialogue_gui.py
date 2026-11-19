@@ -13,6 +13,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 from . import engine_settings as engines
+from . import speech_engine as tts_engines
 from .character_launcher import (
     any_voice_gui,
     bridge_credentials,
@@ -44,6 +45,9 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 class Panel:
+    def process_factory(self, kind, emit):
+        return LocalProcess(kind, emit)
+
     def __init__(self, root):
         self.root = root
         self.events = queue.Queue(maxsize=1000)
@@ -60,6 +64,7 @@ class Panel:
         self.choice = None
         self.quality_profile = load_profile(profile_path(PROJECT))
         self.engine_settings = engines.load(PROJECT)
+        self.tts_mode = tts_engines.load(PROJECT)["mode"]
         self.engine_testing = False
         self.last_rejected_utterance = None
         self.phase_history = []
@@ -71,8 +76,8 @@ class Panel:
         self.last_snapshot = None
         self.snapshot_failed = False
         self.saved = self.load_microphone()
-        self.voice = LocalProcess("stt", lambda k, v: None)
-        self.memory = LocalProcess("memory", lambda k, v: None)
+        self.voice = self.process_factory("stt", lambda k, v: None)
+        self.memory = self.process_factory("memory", lambda k, v: None)
         cfg = (
             Path(os.environ["APPDATA"])
             / "r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg"
@@ -347,6 +352,18 @@ class Panel:
             value="OpenAI: " + self.engine_settings["model"]
         )
         ttk.Label(body, textvariable=self.engine_model_text).pack(anchor="w")
+        tts_row = ttk.Frame(body)
+        tts_row.pack(fill="x", pady=(0, 8))
+        ttk.Label(tts_row, text="Озвучивание:").pack(side="left", padx=(0, 6))
+        self.tts_combo = ttk.Combobox(
+            tts_row, state="readonly", values=list(tts_engines.MODES.values()), width=24
+        )
+        self.tts_combo.current(list(tts_engines.MODES).index(self.tts_mode))
+        self.tts_combo.pack(side="left")
+        self.tts_apply = ttk.Button(
+            tts_row, text="Применить голос", command=self.apply_tts_engine
+        )
+        self.tts_apply.pack(side="left", padx=6)
         self.choice_frame = ttk.Frame(body)
         self.choice_frame.pack(fill="x", pady=(0, 6))
         self.choice_hint = tk.StringVar()
@@ -460,10 +477,36 @@ class Panel:
         self.error_code = ""
         self.choice = None
         self.render_choices()
-        self.memory = LocalProcess(
+        self.memory = self.process_factory(
             "memory", lambda k, v: self.emit(("memory", generation), k, v)
         )
         self.memory.start()
+
+    def apply_tts_engine(self):
+        if not self.engine_idle():
+            return
+        index = self.tts_combo.current()
+        if not 0 <= index < len(tts_engines.MODES):
+            return
+        mode = list(tts_engines.MODES)[index]
+        if mode == self.tts_mode:
+            return
+        try:
+            tts_engines.save(PROJECT, mode)
+        except (HomeError, OSError):
+            self.tts_combo.current(list(tts_engines.MODES).index(self.tts_mode))
+            messagebox.showerror(
+                "Озвучивание",
+                "Silero недоступен. Проверьте отдельное CPU-окружение и модель.",
+                parent=self.root,
+            )
+            return
+        self.tts_mode = mode
+        self.say(
+            "Система",
+            "Озвучивание: " + tts_engines.MODES[mode] + ". Переподключение памяти.",
+        )
+        self.reconnect()
 
     def reconnect(self):
         if self.closing or self.restarting:
@@ -848,7 +891,9 @@ class Panel:
             generation = self.generation
             self.admission = VoiceAdmission()
             self.admission.ready = self.mode == "dialogue"
-            self.voice = LocalProcess("stt", lambda k, v: self.emit(generation, k, v))
+            self.voice = self.process_factory(
+                "stt", lambda k, v: self.emit(generation, k, v)
+            )
             self.voice.start(self.saved)
         elif source == self.generation:
             if kind == "voice" and not self.voice.stopping.is_set():
@@ -995,7 +1040,7 @@ class Panel:
             + {
                 "off": "выключен",
                 "idle": "включён",
-                "loading": "загрузка Piper",
+                "loading": "загрузка голоса",
                 "synthesizing": "синтез",
                 "speaking": "воспроизведение",
                 "canceled": "остановлен",
@@ -1036,6 +1081,8 @@ class Panel:
         self.send_button.configure(state="normal" if ready else "disabled")
         self.entry.configure(state="normal" if ready else "disabled")
         engine_idle = self.engine_idle()
+        self.tts_combo.configure(state="readonly" if engine_idle else "disabled")
+        self.tts_apply.configure(state="normal" if engine_idle else "disabled")
         self.engine_combo.configure(state="readonly" if engine_idle else "disabled")
         for button in (self.engine_apply, self.engine_setup, self.engine_test):
             button.configure(state="normal" if engine_idle else "disabled")

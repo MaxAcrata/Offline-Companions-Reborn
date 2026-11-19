@@ -248,6 +248,9 @@ def panel_without_tk():
 
     panel.engine_settings = defaults()
     panel.engine_testing = False
+    panel.tts_combo = Mock()
+    panel.tts_apply = Mock()
+    panel.tts_mode = "piper"
     panel.engine_combo = Mock()
     panel.engine_apply = Mock()
     panel.engine_setup = Mock()

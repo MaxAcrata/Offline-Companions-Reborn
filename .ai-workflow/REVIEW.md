@@ -1,27 +1,21 @@
-# CHASM-BRIDGE-02 — MiMo substantial-risk review (single pass)
+# Current live A12 decision
 
-Reviewed the attached files only: `HANDOFF.md`, `chasm_text.py`, `prepare_chasm.py`, `test_chasm_text.py`, `Start-ChasmText.ps1`, `chasm/README.md`, `Martin.card.json`. Not supplied: `profile.json` and `.gitignore` (2 of the 8 files in the commit), `conftest.py` fixtures. Pinned Chasm source not consulted this pass, so the HTTP contract is reasoned, not proven. Live runtime out of scope per brief.
+User waived MiMo audit and authorized a local commit on 2026-11-19. No independent live review verdict exists. I5 limitations remain.
 
-## Findings (prioritized)
+---
 
-**F1 [Medium] — Malformed `/generate` JSON crashes the process instead of failing cleanly.** `chasm_text.py:303-305`: `result.get("speaker", {}).get(...)` / `result.get("message", {}).get(...)` return the raw value when the key is present but not an object (`"speaker": null`, `"message": []`), so the following `.get` raises `AttributeError`. `ask()` catches it only to reset and re-raise (`chasm_text.py:309-312`); `main()` catches only `MartinAIError` (`chasm_text.py:341`, `:349`) — the raw exception escapes as a traceback and kills the interactive loop. Reachable from any 200 JSON body — exactly the "ambiguous generation outcome" case this module claims to isolate. Fix: `isinstance(..., dict)` before attribute access, or map to `fail("chasm_protocol")`.
+## Historical offline review
 
-**F2 [Medium] — HTTP contract vs pinned Chasm unverified; most fragile spot is the participant model.** `chasm_text.py:268-279` registers presence with only `npc:martin` (`replace: true`), but generate sends `participantId: "player"` (`chasm_text.py:291`) who is not in that list. `snapshot()` also depends on `/health` echoing `api_version`/`game_session`/`world_uid`/`session_epoch` (`chasm_text.py:166-179`) and `data_root` equality (`:145-151`). All exercised only against FIFO mocks (`test_chasm_text.py:127-166`). Residual integration risk, not a proven defect; only the README live checklist closes it.
+# Codex review — A12-I0-I1-DRYRUN
 
-**F3 [Low-Medium] — Route allowlist accepts traversal-shaped paths.** `chasm_text.py:96-104`: `startswith("/api/headless/v1/live-chats")` + `endswith("/generate")` accepts e.g. `/api/headless/v1/live-chats/x/../../v1/commands/generate`, which a normalizing server may route elsewhere. Current callers build paths only from hex chat IDs (`chasm_text.py:252`, `:263`), so no live exploit — but this is the single client-side command-escape guard and it is weaker than it reads. Fix: strict regex on chat id + `/presence|/generate`.
+Cycle 2/3; handoff revision 2; verdict **READY for I0/I1 offline only**.
 
-**F4 [Low-Medium] — Chasm launched with the pinned source tree as CWD.** `Start-ChasmText.ps1:55` (`-WorkingDirectory $sourceRoot`): any path the build resolves relative to CWD/exe dir lands in the pristine checkout, and the next run trips the clean-tree check at `Start-ChasmText.ps1:19`. Use `$runtime`. Env isolation (`:39-51`, restore `:67`) is thorough; fallback-to-global is only partially compensated by the `data_root` check (`chasm_text.py:145-151`).
+Full report and cycle-1 history: [A12_CODEX_AUDIT_RU.md](../MartinAI/chasm/A12_CODEX_AUDIT_RU.md).
 
-**F5 [Low] — `chasm_sha` in the manifest is never validated.** Written at `prepare_chasm.py:84`; `validate_runtime` (`chasm_text.py:50-81`) checks only `profile`, the `sha256` key set and `llm.provider`. Binary identity relies solely on the launcher git check (`Start-ChasmText.ps1:16-18`). Also `validate_runtime` does not re-assert the movement/self-improvement/retrieval/orchestrator toggles (`chasm_text.py:75-77` vs `prepare_chasm.py:58-74`) — covered by file hash, not explicitly.
+R1 HIGH / R2 HIGH / R3 MEDIUM: CLOSED by independent source inspection, new regressions and 30 external CLI recovery scenarios. No blocking findings remain.
 
-**F6 [Low] — Evidence gaps:** `profile.json` (copied into every runtime at `prepare_chasm.py:48`) and `.gitignore` unattached; `conftest.py` fixtures unseen.
+1007 passed in 42.63s; Ruff check/format, Bandit, git diff --check exit 0. Handoff hash and 11-file manifest verified, COMBAT 48/48 source hashes verified.
 
-**F7 [Nits]** create-chat response ignored (`chasm_text.py:253-261`); over-long/blank input resets an established chat (`:245-246` + `:309-312`); `--untracked-files=no` tolerates untracked files in source (`Start-ChasmText.ps1:19`); port preflight TOCTOU (`:23-26`); private helpers imported from `client` (`chasm_text.py:16`).
+L1 LOW: nine untracked diagnostic text files at worktree root are not listed in handoff (handoff line 93). Reconcile before selecting commit files; no deletion performed.
 
-## What holds up
-
-Identity/staleness checks are tight and fail-closed (`chasm_text.py:162-217`) — dual-endpoint session agreement, ±2 s tz-aware freshness, bool-rejecting int checks, numeric allowlist, no game strings in the prompt (verified by `test_chasm_text.py:50-57`). Session boundaries are sound: new chat on identity change and after error, snapshot re-read before generate (`:282-285`) and identity re-checked after (`:300-302`), per-process `run_id`, `groupId == chat id`. Read-only isolation is real — no command route, `actionBookScopes: []`, `structured.actions` ignored, no executor (isolation by absence, as README correctly states). Launcher has SHA pin, dirty-tree check, port preflight, fresh `.chasm-runs/<guid>`, env save/restore, `finally` cleanup; `-m` quoting (`Start-ChasmText.ps1:52`) is the correct manual pattern. Tests cover stale, session change before/during, no-retry, wrong backend, bad responses, route deny.
-
-## Verdict: **NOT READY**
-
-F1 and F3 are code defects in the exact risk areas under review (ambiguous outcomes; command-escape guard) — both small, local fixes. F2 is an open contract risk this single pass cannot close from the supplied material; F4 is cheap insurance. Nothing found that lets a game command escape: the read-only isolation design itself is sound. No further audit stages; no implementation performed (READ ONLY).
+Not full A12/hardware/game acceptance. Source/tests unchanged by reviewer. No commit/merge/deploy approval. stage=awaiting_user.

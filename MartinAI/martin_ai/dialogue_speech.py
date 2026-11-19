@@ -85,6 +85,18 @@ def build_backend(project, combat, settings):
     from .character_launcher import verify_combat
 
     verify_combat(project, combat)
+    from . import speech_engine
+
+    mode = speech_engine.load(project)["mode"]
+    if mode in speech_engine.SILERO_SPEAKERS:
+        player_module = load_module(
+            "_a8_output", combat / "MartinVoice/martin_voice/audio_output.py"
+        )
+        synth = speech_engine.SileroSynthesizer(
+            project, speaker=speech_engine.SILERO_SPEAKERS[mode]
+        )
+        synth.load()
+        return synth, player_module.WavPlayer(device=settings["output_device"])
     # Existing COMBAT models may be a junction to the approved shared store.
     # Trust the pinned content, not containment within the source checkout.
     directory = (combat / "MartinVoice/models/piper").resolve()
@@ -322,6 +334,10 @@ class DialogueSpeech:
             self._condition.notify_all()
         self._watcher.join(timeout=3)
         self._worker.join(timeout=5)
+        if self._backend is not None:
+            close_backend = getattr(self._backend[0], "close", None)
+            if close_backend is not None:
+                close_backend()
         if self._worker.is_alive():
             self.report("A8: синтез завершается в фоне; воспроизведение отменено.")
 
@@ -344,7 +360,13 @@ def for_dialogue(project: Path, combat: Path, dialogue, *, events=None):
         settings["enabled"] = enabled
         atomic_json(path, settings)
 
-    print("A8: локальный Piper; /speech on | off | stop. CTRL отменяет речь.")
+    from . import speech_engine
+
+    mode = speech_engine.load(project)["mode"]
+    print(
+        f"Озвучивание: {speech_engine.MODES[mode]}; "
+        "/speech on | off | stop. CTRL отменяет речь."
+    )
     if events is not None:
         events("speech_enabled", "on" if settings["enabled"] else "off")
         if not settings["enabled"]:
