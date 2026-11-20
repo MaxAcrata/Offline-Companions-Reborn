@@ -7,7 +7,7 @@ import http.client
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -334,6 +334,9 @@ def test_backend_starts_one_selected_engine_and_never_passes_api_key(
     job = Mock()
     monkeypatch.setattr(runtime, "WindowsJob", lambda: job)
     monkeypatch.setattr(runtime.Backends, "wait", lambda *a: None)
+    # Launch/credential unit test: never compete with a running user's backend.
+    port_probe = MagicMock()
+    monkeypatch.setattr(runtime.socket, "socket", port_probe)
     # Stub only the relay service here; the actual loopback path is tested above.
     from martin_ai import openai_relay
 
@@ -345,6 +348,8 @@ def test_backend_starts_one_selected_engine_and_never_passes_api_key(
     chasm = Mock(port=7342)
     with runtime.Backends(tmp_path, home, tmp_path, chasm).run():
         pass
+    assert port_probe.call_count == 2
+    assert port_probe.return_value.__enter__.return_value.bind.call_count == 2
     assert starts.call_count == (1 if cloud else 2)
     assert key_read.call_count == (1 if cloud else 0)
     assert factory.call_count == (1 if cloud else 0)

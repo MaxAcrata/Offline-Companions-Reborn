@@ -121,6 +121,7 @@ class Worker:
         self.mic_thread = None
         self.mic_request_id = None
         self.mic_selection = None
+        self.test_turn = None
         self.speech_queue = queue.Queue(maxsize=1)
         self.output_lock = threading.Lock()
         self.pending_commands = {}
@@ -484,11 +485,36 @@ class Worker:
         elif kind == "cancel":
             self.policy.invalidate()
             self.player.abort()
+        elif kind == "test_speech":
+            # Fixed local sample: no caller text, game state, history or LLM call.
+            if set(frame) != {"type"}:
+                raise ValueError("invalid_sound_test")
+            if (
+                self.mic_thread is not None and self.mic_thread.is_alive()
+            ) or not self.speech_enabled:
+                self.emit("sound_test_done", outcome="canceled")
+                return
+            self.policy.invalidate()
+            self.player.abort()
+            self.test_turn = "sound-test:" + str(self.policy.generation)
+            try:
+                self.speech_queue.put_nowait(
+                    (
+                        (
+                            "Проверка голоса Мартина. "
+                            "Звук направлен на выбранное устройство."
+                        ),
+                        self.test_turn,
+                        None,
+                    )
+                )
+            except queue.Full:
+                self.emit("sound_test_done", outcome="canceled")
         elif kind == "speak":
             text, turn, session = frame["text"], frame["turn"], frame["session"]
             if not isinstance(text, str) or not 1 <= len(text) <= 4000:
                 raise ValueError("invalid_text")
-            if self.policy.speech_valid(turn, session):
+            if isinstance(session, dict) and self.policy.speech_valid(turn, session):
                 try:
                     self.speech_queue.put_nowait((text, turn, dict(session)))
                 except queue.Full:
@@ -509,13 +535,23 @@ class Worker:
             except queue.Empty:
                 continue
 
-            def valid(turn=turn, session=session):
+            is_test = session is None
+
+            def valid(turn=turn, session=session, is_test=is_test):
+                if is_test:
+                    return (
+                        not self.closed.is_set()
+                        and self.speech_enabled
+                        and turn == self.test_turn
+                        and turn == "sound-test:" + str(self.policy.generation)
+                    )
                 return (
                     self.speech_enabled
                     and self.policy.speech_valid(turn, session)
                     and self.fresh(session)
                 )
 
+            outcome = "canceled"
             try:
                 if not valid():
                     continue
@@ -531,18 +567,24 @@ class Worker:
                     job.done.wait()
                     if job.error is not None:
                         raise job.error
-                    self.emit(
-                        "speech",
-                        value="canceled"
+                    outcome = (
+                        "canceled"
                         if job.cancelled.is_set() or not valid()
-                        else "idle",
+                        else "completed"
+                    )
+                    self.emit(
+                        "speech", value="idle" if outcome == "completed" else "canceled"
                     )
                 else:
                     self.emit("speech", value="canceled", reason="superseded")
             except Exception as error:
+                outcome = "error"
                 if getattr(error, "stage", None) in {"play-open", "play-write"}:
                     self.emit("output_error")
                 self.emit("speech", value="error")
+            finally:
+                if is_test:
+                    self.emit("sound_test_done", outcome=outcome)
 
     def watch(self):
         while not self.closed.wait(1):

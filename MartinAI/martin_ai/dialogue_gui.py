@@ -45,6 +45,12 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 class Panel:
+    panel_subtitle = "A9 · постоянная память A8 · только диалог, без игровых действий"
+    panel_footer = (
+        "PTT: удерживайте левый CTRL и говорите «Мартин, …». "
+        "Вывод — системный звук Windows."
+    )
+
     def process_factory(self, kind, emit):
         return LocalProcess(kind, emit)
 
@@ -264,9 +270,7 @@ class Panel:
         ttk.Label(
             body, text="Martin · Голосовой диалог", font=("Segoe UI", 21, "bold")
         ).pack(anchor="w")
-        ttk.Label(
-            body, text="A9 · постоянная память A8 · только диалог, без игровых действий"
-        ).pack(anchor="w", pady=(3, 10))
+        ttk.Label(body, text=self.panel_subtitle).pack(anchor="w", pady=(3, 10))
         self.stage = tk.StringVar(value="Загружаю память")
         self.hint = tk.StringVar()
         self.stage_label = ttk.Label(
@@ -389,10 +393,7 @@ class Panel:
         self.send_button.pack(side="right", padx=(6, 0))
         ttk.Label(
             body,
-            text=(
-                "PTT: удерживайте левый CTRL и говорите «Мартин, …». "
-                "Вывод — системный звук Windows."
-            ),
+            text=self.panel_footer,
         ).pack(anchor="w", pady=(6, 0))
         self.say(
             "Система",

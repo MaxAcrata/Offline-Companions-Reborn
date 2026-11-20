@@ -1,0 +1,11 @@
+{
+  "base": "120080698944f0ce0ddac7eac4979adee1488abe",
+  "sha256": {
+    "MartinAI/martin_ai/unified_gui.py": "688ffbef277b4bb6b8be38b340b380719adee15efff09f289658784f4431d568",
+    "MartinAI/martin_ai/panel_status.py": "9a8cc939132605c65f144aa4984e1ada5c0cd16287e41ab39c029b5fed70d181",
+    "MartinAI/martin_ai/dialogue_gui.py": "c22e0545ba838dcd4a4d612c95710e63f02d5cb9e7fbfc048945efb73e4bfc44",
+    "MartinAI/martin_live/voice_worker.py": "4b99b0b114cfd229e56891dc2bb6794747082762d97cf1c907f13bd7e735c16f",
+    "MartinAI/tests/test_panel_a132.py": "0239e184b0e4c051436e5e63eba5845014aa06377704fda957029dc4788d570d",
+    "MartinAI/tests/test_openai_engine.py": "630316f4aac0d33f2f98f7313f77da05de00bbdd862780ff0c781d72691d1e4c"
+  }
+}

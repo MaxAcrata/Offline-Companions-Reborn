@@ -11,3 +11,7 @@ A13.1 and following steps follow verification of A13.0; missing real probes must
 Current continuation 20.11.2026: A13.0 offline baseline recorded (1083 passed, 1 strict xfail K1). User deferred live probes. Proceed with offline A13.1 lifecycle fixes/tests: worker generation, expected stop, acknowledged mic identity and truthful cancellation status. No runtime/hardware/cloud probes. Manual acceptance remains NOT TESTED.
 
 User addendum: separate microphone added; implement independent input/output selectors with stable persistence. Offline implementation and 1113-test suite completed; manual audio/game probes remain deferred. A13.2–A13.4 not claimed complete.
+
+## A13.2 — user authorization 20.11.2026
+
+A13.1 accepted by user; no additional acceptance matrix requested. Implement component states, exact refusal messages, catalog help and local sound test. Commands enabled by default on startup. Preserve manual OFF preference across reconnect; dispatch remains gated by current binding/session. Do not implement menu expansion or A13.3. No game/runtime/model/cloud probes, installs, commits or deploy without further request.

@@ -1,27 +1,28 @@
 {
-  "task_id": "A13.1-LIFECYCLE",
+  "task_id": "A13.2-PANEL",
   "mode": "manual",
   "developer": "codex",
   "reviewer": null,
   "stage": "awaiting_user",
   "review_cycle": 0,
   "max_review_cycles": 3,
-  "handoff_revision": 1,
-  "base_commit": "3abb29830413c7f0b0bf519db8e9f066b33f0a8f",
+  "handoff_revision": 2,
+  "base_commit": "120080698944f0ce0ddac7eac4979adee1488abe",
   "branch": "codex/a13-stability-context",
   "project_root": "D:\\Projects\\Ai-character-A13",
-  "handoff_reference": "MartinAI/chasm/A13_LIFECYCLE_RU.md",
+  "handoff_reference": "MartinAI/chasm/A13_PANEL_RU.md",
   "note": "A13 implementation authorized. Review decision belongs to user; no reviewer run requested. A12 review waiver is historical, not an A13 verdict.",
-  "manual_probes": "user_confirmed_dialogue_and_commands; full hardware and shutdown matrix not verified",
+  "manual_probes": "A13.2 not tested live; no user processes stopped",
   "baseline_reference": "MartinAI/chasm/A13_BASELINE_RU.md",
   "automated_checks": {
-    "pytest_passed": 1113,
+    "pytest_passed": 1162,
     "pytest_failed": 0,
+    "pytest_skipped": 0,
     "pytest_xfail": 0,
     "ruff": "pass",
     "format": "pass",
     "bandit": "pass"
   },
-  "scope": "A13.1 offline plus explicit separate input/output selectors; manual probes deferred by user",
-  "user_decision": "Local commit explicitly requested 2026-11-20; no push/merge/deploy requested"
+  "scope": "Clear component states, exact refusals, command help, local sound test; commands default enabled, retained across reconnect but gated on valid session",
+  "user_decision": "User requested local A13.2 commit and start A13.3 on 2026-11-20. No merge/push/deploy."
 }

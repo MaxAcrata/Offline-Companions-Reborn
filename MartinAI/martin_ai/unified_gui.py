@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from tkinter import ttk
 
-from . import audio_devices, dialogue_gui
+from . import audio_devices, dialogue_gui, panel_status
 from .character_launcher import bridge_credentials
 from .chasm_memory_policy import read_json
 from .unified_process import UnifiedProcess
@@ -15,7 +15,17 @@ from .voice_dialogue import LocalProcess
 
 
 class Panel(dialogue_gui.Panel):
+    panel_subtitle = (
+        "A13 · профиль Ai-character-A13 · память и голосовые игровые команды"
+    )
+    panel_footer = (
+        "PTT: левый CTRL · текстовый ввод — только диалог. "
+        "Микрофон и вывод голоса выбираются независимо."
+    )
+
     def __init__(self, root):
+        self.audio_ready = False
+        self.sound_test_pending = False
         self.audio_generation = 0
         self.output_devices = []
         self.output_scanning = False
@@ -42,6 +52,8 @@ class Panel(dialogue_gui.Panel):
         return self.audio
 
     def create_audio(self, token):
+        self.sound_test_pending = False
+        self.audio_ready = False
         self.audio_generation += 1
         instance = self.audio_generation
         return UnifiedProcess(
@@ -52,9 +64,9 @@ class Panel(dialogue_gui.Panel):
         super().build()
         self.root.title("Martin — A13 · ввод и вывод звука")
         self.build_output_controls()
-        row = ttk.Frame(self.root)
-        row.pack(fill="x", padx=15, pady=5)
-        self.commands = tk.BooleanVar(value=False)
+        row = ttk.Frame(self.on_button.master.master)
+        row.pack(fill="x", before=self.on_button.master, pady=(0, 5))
+        self.commands = tk.BooleanVar(value=True)
         self.cue = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             row,
@@ -68,7 +80,23 @@ class Panel(dialogue_gui.Panel):
             variable=self.cue,
             command=self.sync_audio,
         ).pack(side="left", padx=10)
-        ttk.Label(row, text="Текст и ответы модели — только диалог").pack(side="left")
+        self.commands_status = tk.StringVar()
+        ttk.Label(self.on_button.master.master, textvariable=self.commands_status).pack(
+            anchor="w", before=self.on_button.master
+        )
+        self.model_status = tk.StringVar()
+        ttk.Label(self.on_button.master.master, textvariable=self.model_status).pack(
+            anchor="w", before=self.on_button.master
+        )
+        self.sound_test_button = ttk.Button(
+            row, text="Тест звука", command=self.test_sound
+        )
+        self.sound_test_button.pack(side="right")
+        self.stop_button.configure(command=self.stop_sound)
+        tabs = self.chat.master.master
+        help_text = self.make_text(tabs)
+        tabs.add(help_text.master, text="Команды и помощь")
+        self.append(help_text, panel_status.command_help())
         cfg = (
             Path(os.environ["APPDATA"])
             / "r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg"
@@ -158,16 +186,75 @@ class Panel(dialogue_gui.Panel):
 
     def render(self):
         super().render()
-        idle = self.engine_idle() and not self.output_scanning
+        idle = (
+            self.engine_idle()
+            and not self.output_scanning
+            and not self.sound_test_pending
+        )
         self.output_combo.configure(state="readonly" if idle else "disabled")
         self.output_apply.configure(state="normal" if idle else "disabled")
+        self.commands_status.set(
+            panel_status.command_status(
+                self.commands.get(),
+                self.binding is not None,
+                closing=self.closing,
+                restarting=self.restarting,
+            )
+        )
+        self.model_status.set(
+            panel_status.model_status(
+                self.mode, self.engine_settings["mode"], self.engine_settings["model"]
+            )
+        )
+        self.sound_test_button.configure(
+            state="normal" if self.can_test_sound() else "disabled"
+        )
+        if self.sound_test_pending:
+            self.on_button.configure(state="disabled")
+            self.stop_button.configure(state="normal")
+
+    def can_test_sound(self):
+        return (
+            self.audio is not None
+            and self.audio_ready
+            and not self.audio.closed.is_set()
+            and not self.closing
+            and not self.restarting
+            and not self.starting
+            and not self.audio.active
+            and not self.sound_test_pending
+            and self.mode not in {"busy", "command"}
+            and self.speech_enabled
+            and self.speech_state
+            not in {"loading", "synthesizing", "speaking", "error"}
+        )
+
+    def test_sound(self):
+        if not self.can_test_sound():
+            return False
+        if not self.audio.control({"type": "test_speech"}):
+            self.say("Система", "Тест звука не запущен: аудиопроцесс недоступен.")
+            return False
+        self.sound_test_pending = True
+        self.say(
+            "Система", "Тест выбранного голоса и выхода. Модель и игра не вызываются."
+        )
+        return True
+
+    def stop_sound(self):
+        self.audio.control({"type": "cancel"})
+        # Keep single-flight until the owned worker acknowledges completion.
+        self.cancel_reason = "input"
 
     def sync_audio(self):
         if self.audio is None:
             return
         data = {
             "type": "status",
-            "commands": self.commands.get(),
+            "commands": self.commands.get()
+            and self.binding is not None
+            and not self.closing
+            and not self.restarting,
             "cue": self.cue.get(),
             "speech": self.speech_enabled,
             "memory": "ready"
@@ -210,6 +297,8 @@ class Panel(dialogue_gui.Panel):
         super().start_memory()
 
     def on(self):
+        if self.sound_test_pending:
+            return
         if self.audio.closed.is_set():
             self.show_error("audio_worker_failed")
             return
@@ -261,7 +350,6 @@ class Panel(dialogue_gui.Panel):
         )
         if is_memory and kind == "speech_binding":
             self.binding = dict(value)
-            self.commands.set(False)
             self.audio.control({"type": "bind", "session": self.binding})
             self.last_status = None
             self.sync_audio()
@@ -282,6 +370,25 @@ class Panel(dialogue_gui.Panel):
         if source == "audio":
             if kind == "voice":
                 stage = value.get("stage")
+                if stage == "worker_ready":
+                    self.audio_ready = True
+                if stage == "sound_test_done":
+                    self.sound_test_pending = False
+                    outcome = value.get("outcome")
+                    self.say(
+                        "Система",
+                        {
+                            "completed": (
+                                "Тест звука: вывод завершён. "
+                                "Проверьте звук выбранного устройства."
+                            ),
+                            "canceled": "Тест звука остановлен.",
+                            "error": (
+                                "Тест звука: ошибка синтеза или вывода. "
+                                "Проверьте выбранное устройство."
+                            ),
+                        }.get(outcome, "Тест звука не завершён."),
+                    )
                 if stage == "recording_started":
                     self.turn = None
                 if stage == "speech":
@@ -290,6 +397,13 @@ class Panel(dialogue_gui.Panel):
                     self.admitted = value["utterance"]
                     self.send(value["text"])
                 elif stage == "route":
+                    if value.get("route") in {"blocked", "rejected"}:
+                        self.say(
+                            "Система",
+                            "Фраза не отправлена: "
+                            + panel_status.refusal(value.get("reason"))
+                            + ".",
+                        )
                     self.write(
                         "Маршрут: "
                         + str(value.get("route"))
@@ -300,6 +414,13 @@ class Panel(dialogue_gui.Panel):
                     self.stt_state = "ready"
                     self.write("Распознано (RU): " + str(value.get("text", "")))
                 elif stage == "output_error":
+                    self.say(
+                        "Система",
+                        (
+                            "Ошибка выбранного выхода звука. "
+                            "При OFF проверьте устройство вывода."
+                        ),
+                    )
                     self.output_status.set(
                         "Ошибка вывода. Проверьте выбранное устройство при OFF."
                     )
@@ -330,6 +451,8 @@ class Panel(dialogue_gui.Panel):
                     self.show_error(
                         "microphone_identity_mismatch"
                         if value.get("reason") == "microphone_identity_mismatch"
+                        else "audio_worker_failed"
+                        if stage == "worker_error"
                         else "stt_failed"
                     )
                 elif stage in {
@@ -341,6 +464,8 @@ class Panel(dialogue_gui.Panel):
                     "stance_confirmed",
                     "unverified",
                     "observation_timeout",
+                    "observation_error",
+                    "stopped",
                     "not_sent",
                     "unknown",
                 }:
@@ -348,21 +473,36 @@ class Panel(dialogue_gui.Panel):
                         "sending": "Отправка",
                         "sent": "Отправлено",
                         "accepted": "Принято Bridge",
-                        "stance_confirmed": "Read-back стойки подтверждён",
+                        "stance_confirmed": "Подтверждение стойки озвучено",
                         "mode_confirmed": "Режим подтверждён",
                         "target_confirmed": "Цель Follow подтверждена",
                         "unverified": "Фактическое действие не проверено",
+                        "observation_error": (
+                            "Наблюдение недоступно; действие не проверено"
+                        ),
+                        "stopped": (
+                            "Наблюдение остановлено; отправленная команда не отменена"
+                        ),
                         "observation_timeout": (
                             "Окно наблюдения завершено; действие не проверено"
                         ),
                     }
                     self.say(
                         "Команды",
-                        labels.get(stage, stage)
+                        labels.get(
+                            stage,
+                            "Команда не отправлена"
+                            if stage == "not_sent"
+                            else "Результат команды неизвестен",
+                        )
                         + " · "
                         + str(value.get("command", ""))
                         + " · "
-                        + str(value.get("reason", "")),
+                        + (
+                            panel_status.refusal(value.get("reason"))
+                            if value.get("reason")
+                            else ""
+                        ),
                     )
                 elif stage in {
                     "recording_started",
@@ -375,6 +515,8 @@ class Panel(dialogue_gui.Panel):
             elif kind == "stt_ready":
                 self.stt_state = "ready"
             elif kind in {"warning", "stopped"}:
+                self.audio_ready = False
+                self.sound_test_pending = False
                 self.stt_state = "off"
                 if not self.closing and not self.restart_audio:
                     allowed = {
@@ -399,7 +541,6 @@ class Panel(dialogue_gui.Panel):
             self.restart_audio = True
         self.audio.control({"type": "cancel"})
         self.binding = None
-        self.commands.set(False)
         super().reconnect()
         self.sync_audio()
 

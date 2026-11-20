@@ -1,11 +1,9 @@
-# A13.1 — developer handoff
+# A13.2 — developer handoff
 
-Developer Codex; independent reviewer not appointed. Offline preparation and implementation, not hardware approval.
+Base 120080698944f0ce0ddac7eac4979adee1488abe, branch codex/a13-stability-context. Developer Codex, reviewer not appointed. No self-approval, commit, merge or deploy. Scope/report: MartinAI/chasm/A13_PANEL_RU.md. Source identity: MartinAI/chasm/A13_PANEL_SOURCE_MANIFEST.json.
 
-Report: [A13_LIFECYCLE_RU.md](../MartinAI/chasm/A13_LIFECYCLE_RU.md).
-Baseline: [A13_BASELINE_RU.md](../MartinAI/chasm/A13_BASELINE_RU.md).
-Source hashes: [A13_SOURCE_MANIFEST.json](../MartinAI/chasm/A13_SOURCE_MANIFEST.json).
+User accepted A13.1 and requested A13.2 with commands enabled by default. Implemented independent component presentation, exact router refusal reasons, catalog help and fixed local audio test without LLM/game/Bridge calls. Reconnect preserves explicit preference but disables effective dispatch until valid binding. Existing command phrases/backend semantics unchanged. MiMo menu task remains documentation only.
 
-Base 3abb298; branch codex/a13-stability-context; worktree D:/Projects/Ai-character-A13. User requested preparation/autotests and independent input/output selection for a new microphone. 1113 passed, Ruff/format/Bandit pass. Real audio/GUI/game scenarios remain NOT TESTED. No commit/merge/deploy, no models downloaded or installed. A12 and fork preserved.
+Full pytest: 1162 passed in 57.86s, failed/skipped/xfail=0, exit 0. Ruff check/format and production Bandit passed. Runtime/device/model/game/cloud probes NOT TESTED; user processes not stopped. Expanded diagnostic export and dedicated Chasm data_root/scene/health screen not implemented. Follow-up presentation checks recorded below.
 
-User confirmation 2026-11-20: dialogue working with new microphone; commands confirmed after enable-toggle instruction. Local commit requested. Full hardware/shutdown matrix remains unverified. Source manifest verified before commit.
+After final presentation-only changes: 168 GUI/state/voice regression tests passed in 0.95s, exit 0. Final Ruff check/format (90 files) and production Bandit exit 0. git diff --check passed.
