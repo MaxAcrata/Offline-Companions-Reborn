@@ -1,18 +1,27 @@
 {
-  "task_id": "A12-LIVE-I1-I4-SILERO",
+  "task_id": "A13.1-LIFECYCLE",
   "mode": "manual",
   "developer": "codex",
-  "reviewer": "mimo",
+  "reviewer": null,
   "stage": "awaiting_user",
   "review_cycle": 0,
   "max_review_cycles": 3,
   "handoff_revision": 1,
-  "base_commit": "7d4146091bc6343eaba27795091a2b0be86c2796",
-  "branch": "codex/a12-silero-integration",
-  "project_root": "D:\\Projects\\Ai-character-A12",
-  "handoff_reference": "MartinAI/chasm/A12_CODEX_IMPLEMENTATION_HANDOFF_RU.md",
-  "last_verdict": null,
-  "review_reference": null,
-  "review_waived_by_user": true,
-  "user_decision": "Commit authorized without MiMo audit on 2026-11-19; remaining I5 limitations retained."
+  "base_commit": "3abb29830413c7f0b0bf519db8e9f066b33f0a8f",
+  "branch": "codex/a13-stability-context",
+  "project_root": "D:\\Projects\\Ai-character-A13",
+  "handoff_reference": "MartinAI/chasm/A13_LIFECYCLE_RU.md",
+  "note": "A13 implementation authorized. Review decision belongs to user; no reviewer run requested. A12 review waiver is historical, not an A13 verdict.",
+  "manual_probes": "user_confirmed_dialogue_and_commands; full hardware and shutdown matrix not verified",
+  "baseline_reference": "MartinAI/chasm/A13_BASELINE_RU.md",
+  "automated_checks": {
+    "pytest_passed": 1113,
+    "pytest_failed": 0,
+    "pytest_xfail": 0,
+    "ruff": "pass",
+    "format": "pass",
+    "bandit": "pass"
+  },
+  "scope": "A13.1 offline plus explicit separate input/output selectors; manual probes deferred by user",
+  "user_decision": "Local commit explicitly requested 2026-11-20; no push/merge/deploy requested"
 }

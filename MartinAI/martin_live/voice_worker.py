@@ -119,6 +119,8 @@ class Worker:
         self.policy = LivePolicy()
         self.mic_stop, self.closed = threading.Event(), threading.Event()
         self.mic_thread = None
+        self.mic_request_id = None
+        self.mic_selection = None
         self.speech_queue = queue.Queue(maxsize=1)
         self.output_lock = threading.Lock()
         self.pending_commands = {}
@@ -160,7 +162,22 @@ class Worker:
             self.backend.load()
         except Exception:
             self.emit("speech", value="error")
-        self.player = PlaybackArbiter(WavPlayer(device=self.cfg.output_device))
+        import sounddevice as sd
+
+        from martin_live.audio_identity import verified_player
+
+        player_class = verified_player(
+            WavPlayer,
+            config.get("output_identity"),
+            sd.query_devices,
+            sd.query_hostapis,
+            lambda actual: self.emit("output_opened", device=actual),
+            on_started=lambda: self.emit("speech", value="speaking"),
+            on_closed=lambda status: self.emit(
+                "speech", value="idle" if status == "completed" else status
+            ),
+        )
+        self.player = PlaybackArbiter(player_class(device=self.cfg.output_device))
         self.player.start()
         self.install()
         self.speaker = threading.Thread(target=self.speech_loop, daemon=True)
@@ -274,6 +291,33 @@ class Worker:
             events.put(("cmd", "quit"))
 
         runtime._stdin_loop = stdin_loop
+        original_recorder = runtime.WavRecorder
+
+        def make_recorder(*args, **kwargs):
+            recorder = original_recorder(*args, **kwargs)
+            prepare = recorder.prepare
+
+            def prepared():
+                prepare()
+                import sounddevice as sd
+
+                from martin_live.audio_identity import opened_microphone, same_identity
+
+                actual = opened_microphone(
+                    recorder, sd.query_devices, sd.query_hostapis
+                )
+                if not same_identity(actual, worker.mic_selection):
+                    raise ValueError("microphone_identity_mismatch")
+                worker.emit(
+                    "microphone_opened",
+                    request_id=worker.mic_request_id,
+                    microphone=actual,
+                )
+
+            recorder.prepare = prepared
+            return recorder
+
+        runtime.WavRecorder = make_recorder
         original_ptt = runtime.PttController
 
         def controller(*args, **kwargs):
@@ -325,14 +369,17 @@ class Worker:
 
         runtime._on_transcription_result = result
 
-    def mic(self, saved, profile):
+    def mic(self, saved, profile, request_id=None):
         from martin_voice.audio_input import list_input_devices
+        from martin_voice.gui_devices import identity as mic_identity
         from martin_voice.gui_devices import resolve
         from martin_voice.speech.transcriber import TranscriptionResult, validate_wav
 
         from martin_live.ru_quality import RussianTranscriber
 
-        self.cfg.device = resolve(saved, list_input_devices(16000, 1)).index
+        selected = resolve(saved, list_input_devices(16000, 1))
+        self.cfg.device = selected.index
+        self.mic_selection = mic_identity(selected)
         # Native model modules initialize in the dedicated process, never the GUI.
         import faster_whisper  # noqa: F401
 
@@ -350,17 +397,31 @@ class Worker:
             **kwargs,
         )
         try:
-            self.runtime.run_app(self.cfg, managed=True)
+            self.run_mic_runtime()
         finally:
             self.runtime.SpeechTranscriber = original
 
-    def mic_run(self, saved, profile):
+    def run_mic_runtime(self):
+        if self.runtime.run_app(self.cfg, managed=True) != 0:
+            raise RuntimeError("microphone_release_failed")
+
+    def mic_run(self, saved, profile, request_id=None):
+        release_failed = False
         try:
-            self.mic(saved, profile)
-        except Exception:
-            self.emit("recording_error")
+            self.mic(saved, profile, request_id)
+        except (Exception, SystemExit) as error:
+            reason = (
+                "microphone_identity_mismatch"
+                if str(error) == "microphone_identity_mismatch"
+                else "stt_failed"
+            )
+            self.emit("recording_error", request_id=request_id, reason=reason)
+            if str(error) == "microphone_release_failed":
+                release_failed = True
+                self.emit("worker_error", reason="microphone_release_failed")
         finally:
-            self.emit("mic_off")
+            if not release_failed:
+                self.emit("mic_off", request_id=request_id)
 
     def stop_mic(self):
         self.policy.invalidate()
@@ -395,10 +456,19 @@ class Worker:
                     return
             if frame.get("profile") not in {"baseline", "noise"}:
                 raise ValueError("invalid_profile")
+            import re
+
+            request_id = frame.get("request_id")
+            if (
+                not isinstance(request_id, str)
+                or re.fullmatch(r"[0-9a-f]{32}", request_id) is None
+            ):
+                raise ValueError("invalid_mic_request")
+            self.mic_request_id = request_id
             self.mic_stop.clear()
             self.mic_thread = threading.Thread(
                 target=self.mic_run,
-                args=(frame["microphone"], frame["profile"]),
+                args=(frame["microphone"], frame["profile"], request_id),
                 daemon=True,
             )
             self.mic_thread.start()
@@ -452,10 +522,26 @@ class Worker:
                 self.emit("speech", value="synthesizing")
                 audio = self.backend.synthesize(text, "ru")
                 if valid():
-                    self.emit("speech", value="speaking")
-                    self.player.play_reply(audio, valid)
-                    self.emit("speech", value="idle")
-            except Exception:
+                    from martin_voice.playback_arbiter import Job
+
+                    job = Job(audio, False, valid)
+                    if not self.player.offer(job):
+                        self.emit("speech", value="canceled", reason="not_queued")
+                        continue
+                    job.done.wait()
+                    if job.error is not None:
+                        raise job.error
+                    self.emit(
+                        "speech",
+                        value="canceled"
+                        if job.cancelled.is_set() or not valid()
+                        else "idle",
+                    )
+                else:
+                    self.emit("speech", value="canceled", reason="superseded")
+            except Exception as error:
+                if getattr(error, "stage", None) in {"play-open", "play-write"}:
+                    self.emit("output_error")
                 self.emit("speech", value="error")
 
     def watch(self):

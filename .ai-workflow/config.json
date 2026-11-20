@@ -1,8 +1,7 @@
 {
-  "task_id": "A12-I0-I1-DRYRUN",
+  "task_id": "A13.1-LIFECYCLE",
   "mode": "manual",
-  "developer": "mimo",
-  "reviewer": "codex",
-  "max_review_cycles": 3,
-  "note": "Task-local manual metadata; no automatic agent orchestration."
+  "developer": "codex",
+  "reviewer": null,
+  "note": "Reviewer not appointed. A12 review waiver is historical. No automatic agents/commit/merge/deploy."
 }

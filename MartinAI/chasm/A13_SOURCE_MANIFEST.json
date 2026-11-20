@@ -1,0 +1,17 @@
+{
+  "base": "3abb29830413c7f0b0bf519db8e9f066b33f0a8f",
+  "sha256": {
+    "MartinAI/martin_ai/a13_device_probe.py": "11edc6b9e36402a7c2502f497fd54684749f364c9449c54d5332a9abc8f321a9",
+    "MartinAI/martin_ai/a13_preflight.py": "595d03aeec38b53e58f2d2655327bdd493c2d2d40f04f1acd52d181ad48d84d5",
+    "MartinAI/martin_ai/audio_devices.py": "796efbfae2451426a164bc1406d4d0346d6aa2b335f4a0e9a70aa39daee3666b",
+    "MartinAI/martin_ai/ui_state.py": "81a0b7b60665a46aeda5291ff6c3b71bef1e4e1a2c5a0114f557a75c4a566b53",
+    "MartinAI/martin_ai/unified_gui.py": "7678bcc8e1a817c96c484dc54c71c9ef51d829c8dfe917486194c56b4da3578a",
+    "MartinAI/martin_ai/unified_process.py": "3d0f91aadb45f02b0bb5c47cec9ccfc187a8dde9b33e2161345529241672bada",
+    "MartinAI/martin_live/audio_identity.py": "aa2fb0a117356522e59f428e6643a163a64a4a72956bcde3f801101977d06f0d",
+    "MartinAI/martin_live/voice_worker.py": "ac0bb7c2ecb9b05cbc06e8054cd784ba7045170007a09183fe9afab86c2d9239",
+    "MartinAI/tests/test_a13_preflight.py": "df12baa3cf1c8e1e01a4e3f9be488e2401b7837bc8c41fe6c814d6456a6c7bb5",
+    "MartinAI/tests/test_audio_devices_a13.py": "05e64082e48705b71086b831cfed9eb110fb24d4b3afe57b49a8cd9f086c9d00",
+    "MartinAI/tests/test_unified_a12.py": "017693e703470272c73a6ac86ea3d279601ed6e192c5df17e7f2133b099b3789",
+    "Start-A13.bat": "24c6b39481f4808449b909c8b1405e09a0ce6c7ddbebf3d222a9f55c1333e00e"
+  }
+}

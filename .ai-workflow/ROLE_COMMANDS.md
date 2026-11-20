@@ -1,3 +1,3 @@
-# A12 live roles
+# A13 task-local roles
 
-Current task only: developer Codex, reviewer MiMo. User explicitly requested Codex implement A12 plus Silero. Historical offline task had inverse roles and is preserved in A12_OFFLINE_REVIEW_STATE.json and Codex audit history. Source changes stop at awaiting_review. No self-approval, no automatic commit/merge/deploy.
+Developer Codex. No independent reviewer appointed or requested by user. Do not launch MiMo/subagents automatically. A developer cannot self-approve. Historical A12 review waiver applies to that task only. No commit/push/merge/deploy without new explicit authorization.

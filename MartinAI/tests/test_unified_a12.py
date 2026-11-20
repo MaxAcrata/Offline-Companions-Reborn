@@ -157,8 +157,8 @@ def test_backend_has_one_lazy_load_for_both_confirmation_and_dialogue():
 
 def test_off_is_cooperative_and_does_not_close_audio_owner():
     owner = UnifiedProcess(Mock(), "test-token", 8765)
-    assert owner.start({"name": "test"})
-    assert not owner.start({"name": "test"})
+    assert owner.start({"name": "test", "hostapi": "test", "channels": 1})
+    assert not owner.start({"name": "test", "hostapi": "test", "channels": 1})
     owner.stop()
     assert not owner.closed.is_set()
     assert owner.stopping.is_set()
@@ -167,7 +167,7 @@ def test_off_is_cooperative_and_does_not_close_audio_owner():
         "mic_off",
     ]
     owner.shutdown()
-    assert not owner.start({"name": "test"})
+    assert not owner.start({"name": "test", "hostapi": "test", "channels": 1})
 
 
 def test_worker_controls_never_dispatch_model_text():
@@ -256,7 +256,7 @@ def test_owned_dispatch_has_an_additional_gate_before_post(monkeypatch):
     monkeypatch.setitem(sys.modules, "martin_voice", package)
     monkeypatch.setitem(sys.modules, "martin_voice.playback_arbiter", arbiter)
     w = Worker.__new__(Worker)
-    w.runtime = SimpleNamespace(PttController=Mock())
+    w.runtime = SimpleNamespace(PttController=Mock(), WavRecorder=Mock())
     w.dispatch = SimpleNamespace(
         BridgeClient=RawClient,
         CommandDispatcher=NativeDispatcher,

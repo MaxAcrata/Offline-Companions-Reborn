@@ -17,3 +17,6 @@ chasm-test-*.txt
 
 # A7 permanent private profiles and launcher settings
 .chasm-memory-a7/
+
+# Shared approved Silero runtime/model assets (no user memory)
+.silero/

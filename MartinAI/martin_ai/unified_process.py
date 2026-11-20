@@ -5,10 +5,14 @@ import json
 import queue
 import subprocess  # nosec B404
 import threading
+import uuid
 from pathlib import Path
 
-from . import speech_engine
+from martin_live.audio_identity import same_identity, valid_identity
+
+from . import audio_devices, speech_engine
 from .character_launcher import load_settings, verify_combat
+from .chasm_memory_policy import HomeError
 from .dialogue_speech import speech_settings
 from .voice_dialogue import PROJECT, child_environment, runtime_python
 
@@ -22,6 +26,10 @@ class UnifiedProcess:
         self.controls = queue.Queue(maxsize=128)
         self.requested = False
         self.profile = "baseline"
+        self.expected_shutdown = False
+        self.mic_request = None
+        self.requested_identity = None
+        self.opened_identity = None
 
     @property
     def active(self):
@@ -46,10 +54,20 @@ class UnifiedProcess:
     def start(self, selection=None):
         if self.active or self.closed.is_set():
             return False
+        if not valid_identity(selection):
+            return False
+        self.mic_request = uuid.uuid4().hex
+        self.requested_identity = dict(selection)
+        self.opened_identity = None
         self.requested = True
         self.stopping.clear()
         return self.control(
-            {"type": "mic_on", "microphone": selection, "profile": self.profile}
+            {
+                "type": "mic_on",
+                "microphone": dict(selection),
+                "profile": self.profile,
+                "request_id": self.mic_request,
+            }
         )
 
     def stop(self):
@@ -57,7 +75,8 @@ class UnifiedProcess:
         if self.requested:
             self.control({"type": "mic_off"})
 
-    def shutdown(self):
+    def shutdown(self, *, expected=False):
+        self.expected_shutdown = self.expected_shutdown or expected
         self.closed.set()
         self.stopping.set()
 
@@ -77,12 +96,37 @@ class UnifiedProcess:
                 # Worker closes microphone/audio on EOF.
                 self.process.stdin.close()
 
+    def accept_microphone_event(self, frame):
+        stage = frame.get("stage")
+        if stage not in {"microphone_opened", "mic_off", "recording_error"}:
+            return True
+        if frame.get("request_id") != self.mic_request:
+            return False
+        if stage == "microphone_opened":
+            if self.stopping.is_set() or not self.requested:
+                return False
+            if not same_identity(self.requested_identity, frame.get("microphone")):
+                self.stop()
+                self.emit("warning", "microphone_identity_mismatch")
+                return False
+            self.opened_identity = dict(frame["microphone"])
+        if stage == "mic_off":
+            self.requested = False
+            self.opened_identity = None
+        return True
+
     def _run(self):
         writer = None
         try:
             settings = load_settings(PROJECT)
             verify_combat(PROJECT, Path(settings["voice_project"]))
             speech = speech_settings(PROJECT / ".chasm-memory-a7/speech-settings.json")
+            output = audio_devices.load(PROJECT, legacy_device=speech["output_device"])
+            target = (
+                audio_devices.resolve(output, audio_devices.probe_outputs())
+                if output is not None
+                else None
+            )
             env = child_environment()
             if self.token:
                 env["MARTINBRIDGE_TOKEN"] = self.token
@@ -103,7 +147,10 @@ class UnifiedProcess:
                     {
                         "port": self.port,
                         "tts": speech_engine.load(PROJECT)["mode"],
-                        "output_device": speech["output_device"],
+                        "output_device": target["index"]
+                        if target is not None
+                        else None,
+                        "output_identity": output,
                     }
                 )
                 + "\n"
@@ -121,12 +168,26 @@ class UnifiedProcess:
                         and type(frame.get("v")) is int
                         and frame["v"] == 1
                     ):
-                        if frame.get("stage") == "mic_off":
-                            self.requested = False
+                        if not self.accept_microphone_event(frame):
+                            continue
                         self.emit("voice", frame)
                 elif "[CONTROL] stt-ready" in line:
-                    self.emit("stt_ready", None)
+                    if (
+                        self.requested
+                        and not self.stopping.is_set()
+                        and self.opened_identity is not None
+                    ):
+                        self.emit("stt_ready", None)
             self.process.wait()
+        except HomeError as error:
+            allowed = {
+                "output_device_unavailable",
+                "output_selection_required",
+                "invalid_output_selection",
+            }
+            self.emit(
+                "warning", str(error) if str(error) in allowed else "worker_unavailable"
+            )
         except Exception:
             self.emit("warning", "worker_unavailable")
         finally:

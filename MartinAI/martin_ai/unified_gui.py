@@ -1,19 +1,24 @@
 """A12 opt-in unified GUI. Existing standalone launchers remain available."""
 
 import os
+import threading
 import tkinter as tk
 import uuid
 from pathlib import Path
 from tkinter import ttk
 
-from . import dialogue_gui
+from . import audio_devices, dialogue_gui
 from .character_launcher import bridge_credentials
+from .chasm_memory_policy import read_json
 from .unified_process import UnifiedProcess
 from .voice_dialogue import LocalProcess
 
 
 class Panel(dialogue_gui.Panel):
     def __init__(self, root):
+        self.audio_generation = 0
+        self.output_devices = []
+        self.output_scanning = False
         self.audio = None
         self.binding = None
         self.turn = None
@@ -21,6 +26,7 @@ class Panel(dialogue_gui.Panel):
         self.last_status = None
         self.audio_port = 8765
         self.restart_audio = False
+        self.audio_restart_waiting = False
         super().__init__(root)
         self.audio.token = self.secret
         self.audio.port = self.audio_port
@@ -32,14 +38,20 @@ class Panel(dialogue_gui.Panel):
                 kind, emit, environment={"MARTIN_A12_REMOTE_SPEECH": "1"}
             )
         if self.audio is None:
-            self.audio = UnifiedProcess(
-                lambda k, v: self.emit("audio", k, v), None, self.audio_port
-            )
+            self.audio = self.create_audio(None)
         return self.audio
+
+    def create_audio(self, token):
+        self.audio_generation += 1
+        instance = self.audio_generation
+        return UnifiedProcess(
+            lambda k, v: self.emit(("audio", instance), k, v), token, self.audio_port
+        )
 
     def build(self):
         super().build()
-        self.root.title("Martin — A12 · единый голосовой контур")
+        self.root.title("Martin — A13 · ввод и вывод звука")
+        self.build_output_controls()
         row = ttk.Frame(self.root)
         row.pack(fill="x", padx=15, pady=5)
         self.commands = tk.BooleanVar(value=False)
@@ -66,6 +78,90 @@ class Panel(dialogue_gui.Panel):
         except Exception:
             self.audio_port = 8765
 
+    def build_output_controls(self):
+        output_row = ttk.Frame(self.on_button.master.master)
+        output_row.pack(fill="x", before=self.on_button.master, pady=(0, 6))
+        ttk.Label(output_row, text="Вывод голоса:").pack(side="left")
+        self.output_combo = ttk.Combobox(output_row, state="readonly", width=45)
+        self.output_combo.pack(side="left", fill="x", expand=True, padx=6)
+        self.output_apply = ttk.Button(
+            output_row, text="Применить вывод", command=self.apply_output
+        )
+        self.output_apply.pack(side="left")
+        self.output_status = tk.StringVar(value="Получаю устройства вывода…")
+        ttk.Label(self.on_button.master.master, textvariable=self.output_status).pack(
+            anchor="w", before=self.on_button.master
+        )
+
+    def refresh(self):
+        super().refresh()
+        if self.output_scanning or self.closing:
+            return
+        self.output_scanning = True
+
+        def work():
+            try:
+                self.emit("outputs", "ok", audio_devices.probe_outputs())
+            except Exception:
+                self.emit("outputs", "error", None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_outputs(self, devices):
+        self.output_devices = devices
+        self.output_combo["values"] = ["Системное устройство Windows"] + [
+            f"{d['name']} · {d['hostapi']}" for d in devices
+        ]
+        try:
+            legacy_path = dialogue_gui.PROJECT / ".chasm-memory-a7/speech-settings.json"
+            legacy = (
+                read_json(legacy_path).get("output_device")
+                if legacy_path.exists()
+                else None
+            )
+            saved = audio_devices.load(dialogue_gui.PROJECT, legacy_device=legacy)
+            selected = audio_devices.resolve(saved, devices)
+            index = 0 if selected is None else devices.index(selected) + 1
+            self.output_combo.current(index)
+            self.output_status.set(
+                "Вывод восстановлен; применяется только к голосу Martin."
+            )
+        except Exception:
+            self.output_combo.set("")
+            self.output_status.set("Выберите доступное устройство вывода; подмены нет.")
+
+    def apply_output(self):
+        if not self.engine_idle() or self.output_scanning:
+            return
+        index = self.output_combo.current()
+        if not 0 <= index <= len(self.output_devices):
+            return
+        selected = None if index == 0 else self.output_devices[index - 1]
+        mode = "piper" if self.tts_mode == "piper" else "silero"
+        if selected is not None and selected.get(mode) is not True:
+            self.output_status.set(
+                "Устройство не поддерживает формат выбранного голоса."
+            )
+            return
+        try:
+            audio_devices.save(
+                dialogue_gui.PROJECT,
+                None if selected is None else audio_devices.identity(selected),
+            )
+        except Exception:
+            self.output_status.set("Не удалось сохранить выбор вывода.")
+            return
+        self.output_status.set("Вывод сохранён. Переподключение без сброса истории.")
+        self.restart_audio = True
+        self.audio.shutdown(expected=True)
+        self.reconnect()
+
+    def render(self):
+        super().render()
+        idle = self.engine_idle() and not self.output_scanning
+        self.output_combo.configure(state="readonly" if idle else "disabled")
+        self.output_apply.configure(state="normal" if idle else "disabled")
+
     def sync_audio(self):
         if self.audio is None:
             return
@@ -89,18 +185,24 @@ class Panel(dialogue_gui.Panel):
         super().apply_tts_engine()
         if previous != self.tts_mode:
             self.restart_audio = True
-            self.audio.shutdown()
+            self.audio.shutdown(expected=True)
 
     def start_memory(self):
         if self.restart_audio:
             if self.audio.thread is not None and self.audio.thread.is_alive():
-                self.root.after(100, self.start_memory)
+                if not self.audio_restart_waiting:
+                    self.audio_restart_waiting = True
+
+                    def resume():
+                        self.audio_restart_waiting = False
+                        if not self.closing and self.restarting:
+                            self.start_memory()
+
+                    self.root.after(100, resume)
                 return
             if self.closing:
                 return
-            self.audio = UnifiedProcess(
-                lambda k, v: self.emit("audio", k, v), self.secret, self.audio_port
-            )
+            self.audio = self.create_audio(self.secret)
             self.voice = self.audio
             self.audio.launch()
             self.restart_audio = False
@@ -108,6 +210,9 @@ class Panel(dialogue_gui.Panel):
         super().start_memory()
 
     def on(self):
+        if self.audio.closed.is_set():
+            self.show_error("audio_worker_failed")
+            return
         self.audio.profile = self.quality_profile
         super().on()
 
@@ -125,6 +230,26 @@ class Panel(dialogue_gui.Panel):
         return ok
 
     def handle(self, source, kind, value):
+        if isinstance(source, tuple) and source and source[0] == "audio":
+            if (
+                len(source) != 2
+                or type(source[1]) is not int
+                or source[1] != self.audio_generation
+            ):
+                return
+            source = "audio"
+        elif source == "audio":
+            return  # Untagged/stale producer is never admitted.
+        if source == "outputs":
+            self.output_scanning = False
+            if not self.closing:
+                if kind == "ok":
+                    self.show_outputs(value)
+                else:
+                    self.output_status.set(
+                        "Устройства вывода недоступны. Нажмите «Обновить» при OFF."
+                    )
+            return
         if (
             isinstance(source, tuple)
             and source[0] == "memory"
@@ -174,10 +299,39 @@ class Panel(dialogue_gui.Panel):
                 elif stage == "recognized":
                     self.stt_state = "ready"
                     self.write("Распознано (RU): " + str(value.get("text", "")))
+                elif stage == "output_error":
+                    self.output_status.set(
+                        "Ошибка вывода. Проверьте выбранное устройство при OFF."
+                    )
+                elif stage == "microphone_opened":
+                    self.write(
+                        "Микрофон открыт: "
+                        + " ".join(value["microphone"]["name"].split())
+                        + " · "
+                        + value["microphone"]["hostapi"]
+                    )
+                elif stage == "output_opened":
+                    self.output_status.set(
+                        "Устройство вывода открыто: "
+                        + " ".join(value["device"]["name"].split())
+                        + " · "
+                        + value["device"]["hostapi"]
+                    )
                 elif stage == "mic_off":
                     self.stt_state = "off"
+                elif (
+                    stage == "worker_error"
+                    and value.get("reason") == "microphone_release_failed"
+                ):
+                    self.audio.shutdown()
+                    self.stt_state = "stopping"
+                    self.show_error("microphone_release_failed")
                 elif stage in {"worker_error", "recording_error"}:
-                    self.show_error("stt_failed")
+                    self.show_error(
+                        "microphone_identity_mismatch"
+                        if value.get("reason") == "microphone_identity_mismatch"
+                        else "stt_failed"
+                    )
                 elif stage in {
                     "sending",
                     "sent",
@@ -222,8 +376,18 @@ class Panel(dialogue_gui.Panel):
                 self.stt_state = "ready"
             elif kind in {"warning", "stopped"}:
                 self.stt_state = "off"
-                if not self.closing:
-                    self.show_error("stt_failed")
+                if not self.closing and not self.restart_audio:
+                    allowed = {
+                        "microphone_identity_mismatch",
+                        "output_device_unavailable",
+                        "output_selection_required",
+                        "invalid_output_selection",
+                    }
+                    self.show_error(
+                        value
+                        if isinstance(value, str) and value in allowed
+                        else "audio_worker_failed"
+                    )
             return
         # Preserve instance/conflict check while reusing the single owned process.
         super().handle(source, kind, value)
@@ -242,7 +406,7 @@ class Panel(dialogue_gui.Panel):
     def close(self):
         super().close()
         if self.audio is not None:
-            self.audio.shutdown()
+            self.audio.shutdown(expected=True)
 
 
 def main():

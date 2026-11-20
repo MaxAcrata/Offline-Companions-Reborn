@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "task": "A13.0",
+  "checks": {
+    "saved_microphone": {
+      "status": "PASS",
+      "hostapi": "Windows DirectSound"
+    },
+    "device_identity": {
+      "status": "PASS",
+      "reason": "unique_match"
+    },
+    "dialogue_engine": {
+      "status": "PASS",
+      "mode": "local"
+    },
+    "speech_engine": {
+      "status": "PASS",
+      "mode": "silero_xenia"
+    },
+    "silero_assets": {
+      "status": "PASS",
+      "reason": "pinned_model"
+    },
+    "gui_restart_restore": {
+      "status": "NOT TESTED",
+      "reason": "manual_evidence_required"
+    },
+    "command_during_llm_compute": {
+      "status": "NOT TESTED",
+      "reason": "manual_evidence_required"
+    },
+    "local_openai_switch": {
+      "status": "NOT TESTED",
+      "reason": "manual_evidence_required"
+    },
+    "world_reconnect": {
+      "status": "NOT TESTED",
+      "reason": "manual_evidence_required"
+    },
+    "real_combat_cue": {
+      "status": "NOT TESTED",
+      "reason": "manual_evidence_required"
+    }
+  },
+  "capture_started": false,
+  "generation_sent": false,
+  "game_command_sent": false,
+  "reference_preferences_unchanged": true
+}
