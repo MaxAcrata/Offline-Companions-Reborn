@@ -1,0 +1,12 @@
+{
+  "local_only": true,
+  "model": "small/cpu/int8",
+  "model_ready": true,
+  "load_seconds": 1.187,
+  "language": "ru",
+  "recognized_characters": 15,
+  "empty": false,
+  "audio_seconds": 2.34,
+  "processing_seconds": 1.328,
+  "game_or_llm_dispatch": false
+}

@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-21",
+  "test_profile": "C:\\Users\\Admin\\AppData\\Roaming\\r2modmanPlus-local\\Valheim\\profiles\\Martin-A13-Menu-V3-Test",
+  "backend_commit": "ca3828775d5a54761b8d351cf5533c2f42ce6970",
+  "runtime": "D:/Projects/Ai-character-A13-runtime-v3",
+  "dlls": [
+    {
+      "file": "BepInEx\\plugins\\OfflineCompanionsReborn\\Companions.dll",
+      "sha256": "69415d0c818f06f3964e17f75eddedfbcede8c759aafde452a396569326e188b"
+    },
+    {
+      "file": "BepInEx\\plugins\\MartinBridge\\MartinBridge.dll",
+      "sha256": "a7674207fc7dec810f3ee26c04de0b9c0ecf56526fb0fbd30cb83004113b955c"
+    }
+  ],
+  "protected_dll_sha256": {
+    "C:\\Users\\Admin\\AppData\\Roaming\\r2modmanPlus-local\\Valheim\\profiles\\New\\BepInEx\\plugins\\OfflineCompanionsReborn\\Companions.dll": "9a7a596a44d0fce7356f8750a4b190341e6e69a4642e99343be010459bd808e8",
+    "C:\\Users\\Admin\\AppData\\Roaming\\r2modmanPlus-local\\Valheim\\profiles\\New\\BepInEx\\plugins\\MartinBridge\\MartinBridge.dll": "11129f5cf2123a25c73e79cd4e45e5df4ed32a6ab32220a95d5a7d6306fe48c6",
+    "C:\\Users\\Admin\\AppData\\Roaming\\r2modmanPlus-local\\Valheim\\profiles\\Martin-A13-Menu-Test\\BepInEx\\plugins\\OfflineCompanionsReborn\\Companions.dll": "84d0a819eebe66326ba688332e2de2fb0c74325a7283079161091e388701c370",
+    "C:\\Users\\Admin\\AppData\\Roaming\\r2modmanPlus-local\\Valheim\\profiles\\Martin-A13-Menu-Test\\BepInEx\\plugins\\MartinBridge\\MartinBridge.dll": "9438bee7f034f5c01307d5cb01f336bcecfdb2a5865eb4b9e01242d37ed2ab34"
+  },
+  "launcher_backup": "D:\\Projects\\Ai-character-A13-integration\\MartinAI\\.chasm-memory-a7\\pre-v3-launcher-settings.json",
+  "live_acceptance": "PENDING"
+}

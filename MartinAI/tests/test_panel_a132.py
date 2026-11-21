@@ -45,6 +45,10 @@ def panel():
     p.closing = p.restarting = p.starting = False
     p.speech_enabled = True
     p.speech_state = "idle"
+    p.humor_mode = "rare"
+    p.tts_mode, p.tts_profile = "piper", "neutral"
+    p.tts_combo, p.tts_profile_combo = Mock(), Mock()
+    p.tts_combo.current.return_value = p.tts_profile_combo.current.return_value = 0
     p.mode = "dialogue"
     p.sound_test_pending = False
     p.secret = None
@@ -53,14 +57,33 @@ def panel():
     return p
 
 
-def test_help_exactly_covers_current_catalog_and_warns_about_future():
+def test_help_exactly_covers_current_catalog_and_explains_toggle_repeat():
     help_text = panel_status.command_help()
     for entry in iter_entries():
         for phrase in entry.phrases:
             assert "• " + phrase in help_text
-    assert help_text.count("• ") == 14
-    assert "пока не подключены" in help_text
+    assert help_text.count("• ") == sum(len(e.phrases) for e in iter_entries())
+    assert "повтор той же фразы при активном режиме отменяет" in help_text
     assert "отмена повтором ещё не реализована" in help_text
+
+
+def test_old_bridge_invalid_command_is_clear_gui_refusal():
+    """Codex audit F3: событие not_sent/invalid_command в GUI — понятный отказ.
+
+    Сквозной путь: runtime шлёт stage=not_sent/reason=invalid_command;
+    unified_gui для reason-событий добавляет panel_status.refusal(reason).
+    """
+    p = panel()
+    p.handle(
+        ("audio", 1),
+        "voice",
+        {"stage": "not_sent", "command": "toggle_forage", "reason": "invalid_command"},
+    )
+    message = p.say.call_args.args[1]
+    assert "toggle_forage" in message
+    assert "Bridge не поддерживает эту команду" in message
+    assert "совместимая сборка" in message
+    assert "неизвестен" not in message
 
 
 @pytest.mark.parametrize(
@@ -138,6 +161,8 @@ def check_hidden_build():
         controls.pack()
         self.on_button = ttk.Button(controls)
         self.stop_button = ttk.Button(controls)
+        self.tts_combo = ttk.Combobox(controls)
+        self.tts_profile = "neutral"
         tabs = ttk.Notebook(self.root)
         self.chat = self.make_text(tabs)
         tabs.add(self.chat.master, text="Диалог")
@@ -372,3 +397,10 @@ def test_on_cannot_overlap_local_sound_test():
 @pytest.mark.parametrize("reason", [None, {}, [], "fake-secret"])
 def test_invalid_reason_has_safe_fallback(reason):
     assert panel_status.refusal(reason) == panel_status.refusal("unknown")
+
+
+def test_legacy_toggle_unsupported_explains_compatible_build_required():
+    """S28-2: the GUI refusal names the repeat-to-cancel gap and the fix."""
+    message = panel_status.refusal("legacy_toggle_unsupported")
+    assert "повтор-отмену" in message
+    assert "совместимая сборка" in message

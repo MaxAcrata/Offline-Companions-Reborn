@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-21",
+  "sha256": {
+    "MartinAI/martin_live/ru_quality.py": "c7ae9c5b8140e8371f21e1dbed5162c83e7173bc95f831c5a16f92a730ba64bf",
+    "MartinAI/martin_live/voice_worker.py": "df4d0da7d4403dfd8318475469cedfda4feb223ca9678cdf6c5f1fb9d5fe1c37",
+    "MartinAI/martin_ai/unified_process.py": "5db95b9a30838b43ad2fbe4d2e6abf2a0c221763b6740963acc3e9c5691ffc67",
+    "MartinAI/martin_ai/unified_gui.py": "ecde7f6442fc102f84f2aab401aee1ade43d33271cbb62b0aa9501f438275a06",
+    "MartinAI/martin_ai/ui_state.py": "1050c54a29503dbc98c67ed0ef28a4867d012adadf5d9069fe24f66d666a9dff",
+    "MartinAI/tests/test_stt_startup_failure.py": "d33b37641b8fef8e56b507cd98ccd4295e1771b468934079bda8dea025314ae3"
+  }
+}

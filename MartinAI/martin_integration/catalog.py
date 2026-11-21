@@ -12,8 +12,10 @@ punctuation set to spaces + ``str.split()``. No fuzzy matching, no synonyms, no
 LLM. A quote inside a longer sentence with extra words never matches; outer
 punctuation alone does (same as upstream).
 
-Planned Food/Ore groups are documented as future SCHEMA EXTENSIONS only. They
-are deliberately absent from the routable allowlist of this version.
+v3 (menu-voice-expansion S2.8/S2.10): the seven radial-menu work toggles
+(``toggle_*``): one phrase per command; repeating the phrase while the mode is
+active cancels to ActionMode 0, mirroring the wheel's own toggle. The former
+Food/Ore "planned" groups are realized by these toggle commands.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-CATALOG_VERSION = 1
+CATALOG_VERSION = 3
 
 # Exactly the upstream finite transform (martin_ai.text_commands /
 # martin_voice.combat_modes in the COMBAT reference).
@@ -41,13 +43,19 @@ class Confirmation:
 
     ``stance_readback`` fires only for a completed receipt whose observed
     HC_CombatStance read-back matches ``expected_observation``; it never sets
-    ``execution_verified=true``. The four legacy actions use ``none``.
+    ``execution_verified=true``. ``toggle_readback`` (v2 work-mode toggles) fires
+    only for a completed receipt whose observed ActionMode read-back matches the
+    applied target: ``expected_observation`` on activation and
+    ``cancel_observation`` on cancellation; which one was applied is decided by
+    the receipt's own ``mode_effect`` facts. Follow uses its follow-flag read-back.
     """
 
     mode: str
     note: str
     expected_observation: str | None = None
     phrase: str | None = None
+    cancel_phrase: str | None = None
+    cancel_observation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,15 +75,6 @@ class CommandEntry:
         for phrase in self.phrases:
             if normalize(phrase) != phrase:
                 raise ValueError(f"phrase must be pre-normalized: {phrase!r}")
-
-
-_NO_CONFIRMATION = Confirmation(
-    mode="none",
-    note=(
-        "No spoken confirmation; the four legacy actions never claim "
-        "execution_verified."
-    ),
-)
 
 
 def _stance(
@@ -102,53 +101,87 @@ def _stance(
     )
 
 
+def _toggle(
+    command_id: str,
+    phrase: str,
+    mode: int,
+    on_spoken: str,
+    off_spoken: str,
+    *,
+    menu_category: str = "work_mode",
+    ru_label: str | None = None,
+) -> CommandEntry:
+    """One work-mode toggle (v2): the phrase enables ``mode`` when another mode/0
+    is active and cancels to ActionMode 0 when ``mode`` itself is active — the
+    exact SetActionMode toggle. Two confirmations, one read-back each."""
+    return CommandEntry(
+        command_id=command_id,
+        phrases=(phrase,),
+        ru_label=ru_label or on_spoken,
+        menu_category=menu_category,
+        required_capability=f"bridge.command.{command_id}",
+        confirmation=Confirmation(
+            mode="toggle_readback",
+            note=(
+                "Spoken only after a completed receipt whose observed mode "
+                "read-back matches the applied target (mode_N on activation, "
+                "mode_0 on cancellation); execution_verified stays false."
+            ),
+            expected_observation=f"mode_{mode}",
+            phrase=on_spoken,
+            cancel_phrase=off_spoken,
+            cancel_observation="mode_0",
+        ),
+    )
+
+
 ENTRIES: tuple[CommandEntry, ...] = (
+    # S2.8: the four legacy commands are toggles with one short phrase each.
     CommandEntry(
         command_id="follow_player",
-        phrases=(
-            "мартин за мной",
-            "мартин следуй за мной",
-            "мартин иди за мной",
-        ),
+        phrases=("мартин за мной",),
         ru_label="Иди за мной",
         menu_category="movement",
         required_capability="bridge.command.follow_player",
-        confirmation=_NO_CONFIRMATION,
-    ),
-    CommandEntry(
-        command_id="gather_wood",
-        phrases=(
-            "мартин собирай дерево",
-            "мартин руби дерево",
-            "мартин руби деревья",
+        confirmation=Confirmation(
+            mode="toggle_readback",
+            note=(
+                "Spoken only after a completed receipt whose observed follow-flag "
+                "read-back matches the applied target (follow_on on activation, "
+                "follow_off on cancellation); execution_verified stays false."
+            ),
+            expected_observation="follow_on",
+            phrase="Ок, я рядом.",
+            cancel_phrase="Ок, следование отменено.",
+            cancel_observation="follow_off",
         ),
+    ),
+    _toggle(
+        "gather_wood",
+        "мартин дерево",
+        1,
+        "Ок, режим дерева включён.",
+        "Ок, режим дерева отменён.",
+        menu_category="gather",
         ru_label="Собирай дерево",
-        menu_category="gather",
-        required_capability="bridge.command.gather_wood",
-        confirmation=_NO_CONFIRMATION,
     ),
-    CommandEntry(
-        command_id="gather_stone",
-        phrases=(
-            "мартин добывай камень",
-            "мартин добывай камни",
-        ),
+    _toggle(
+        "gather_stone",
+        "мартин камень",
+        2,
+        "Ок, режим камня включён.",
+        "Ок, режим камня отменён.",
+        menu_category="gather",
         ru_label="Добывай камень",
-        menu_category="gather",
-        required_capability="bridge.command.gather_stone",
-        confirmation=_NO_CONFIRMATION,
     ),
-    CommandEntry(
-        command_id="repair_restock",
-        phrases=(
-            "мартин займись ремонтом",
-            "мартин ремонтируй",
-            "мартин ремонтируй и пополняй",
-        ),
-        ru_label="Ремонтируй и пополняй",
+    _toggle(
+        "repair_restock",
+        "мартин ремонт",
+        15,
+        "Ок, режим ремонта включён.",
+        "Ок, режим ремонта отменён.",
         menu_category="maintenance",
-        required_capability="bridge.command.repair_restock",
-        confirmation=_NO_CONFIRMATION,
+        ru_label="Ремонтируй и пополняй",
     ),
     # Stance phrases (COMBAT-VOICE-02): a mode switch, NOT an attack on a
     # target. "Ок, атака." confirms the melee MODE only.
@@ -170,6 +203,57 @@ ENTRIES: tuple[CommandEntry, ...] = (
         "stance_2",
         "Ок, дистанция.",
     ),
+    # Work-mode toggles (menu-voice-expansion): the radial wheel's own toggle.
+    # Repeating the phrase while the mode is active cancels to ActionMode 0.
+    _toggle(
+        "toggle_gather_ore",
+        "мартин металл",
+        3,
+        "Ок, режим добычи металла включён.",
+        "Ок, добыча металла отменена.",
+    ),
+    _toggle(
+        "toggle_forage",
+        "мартин ягоды",
+        5,
+        "Ок, режим сбора ягод включён.",
+        "Ок, сбор ягод отменён.",
+    ),
+    _toggle(
+        "toggle_smelt",
+        "мартин плавка",
+        6,
+        "Ок, режим плавки включён.",
+        "Ок, плавка отменена.",
+    ),
+    _toggle(
+        "toggle_hunt",
+        "мартин охота",
+        7,
+        "Ок, режим охоты включён.",
+        "Ок, охота отменена.",
+    ),
+    _toggle(
+        "toggle_farm",
+        "мартин ферма",
+        8,
+        "Ок, режим работы на ферме включён.",
+        "Ок, работа на ферме отменена.",
+    ),
+    _toggle(
+        "toggle_fish",
+        "мартин рыба",
+        9,
+        "Ок, режим рыбалки включён.",
+        "Ок, рыбалка отменена.",
+    ),
+    _toggle(
+        "toggle_cook",
+        "мартин кухня",
+        17,
+        "Ок, режим готовки включён.",
+        "Ок, готовка отменена.",
+    ),
 )
 
 ALLOWED_COMMAND_IDS: frozenset[str] = frozenset(entry.command_id for entry in ENTRIES)
@@ -179,21 +263,21 @@ PHRASE_TO_COMMAND: dict[str, str] = {
 }
 
 if len(PHRASE_TO_COMMAND) != 14:  # pragma: no cover - construction guard
-    raise RuntimeError("A12 catalog must hold exactly 14 normalized phrases")
+    raise RuntimeError("catalog v3 must hold exactly 14 normalized phrases")
 
-# Future schema extension, NOT a command of this version. Food/Ore become
-# routable only with a new CATALOG_VERSION backed by a verified backend
-# capability matrix - never by editing this mapping alone.
+# Schema groups of earlier versions. Food/Ore became routable in v2 as the
+# toggle_* work-mode commands above; the groups remain listed for history only.
 PLANNED_SCHEMA_EXTENSIONS: dict[str, dict[str, object]] = {
     "food": {
-        "status": "planned",
-        "routable": False,
-        "note": "Food actions are a future schema extension; disabled in v1.",
+        "status": "implemented",
+        "routable": True,
+        "note": "Food-group work modes are routable in v2 as toggle_* commands "
+        "(forage/smelt/hunt/farm/fish/cook).",
     },
     "ore": {
-        "status": "planned",
-        "routable": False,
-        "note": "Ore actions are a future schema extension; disabled in v1.",
+        "status": "implemented",
+        "routable": True,
+        "note": "Ore is routable in v2 as toggle_gather_ore.",
     },
 }
 

@@ -24,8 +24,11 @@ class AuthenticationError(MartinAIError):
 
 
 class ServerUnavailable(MartinAIError):
-    def __init__(self) -> None:
+    def __init__(self, *, ambiguous: bool = False) -> None:
         super().__init__("server_unavailable", "Local MartinBridge is unavailable.")
+        # True when the connection was already up: the request may have reached
+        # the bridge and its outcome is unknown (Codex audit F1).
+        self.ambiguous = ambiguous
 
 
 class RequestTimeout(MartinAIError):

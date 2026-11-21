@@ -9,29 +9,27 @@ _PUNCTUATION = str.maketrans(dict.fromkeys(",.;:!?…-–—«»„“”‘’\
 
 CommandName = Literal["follow_player", "gather_wood", "gather_stone", "repair_restock"]
 
+# S2.8: one short phrase per command (menu-voice-expansion) — the same
+# repeat-to-cancel semantics as the seven toggle_* commands. The long legacy
+# aliases were removed with the user's decision to match the new style.
 _FOLLOW_PHRASES = frozenset(
     {
         "мартин за мной",
-        "мартин следуй за мной",
-        "мартин иди за мной",
     }
 )
 _GATHER_WOOD_PHRASES = frozenset(
     {
-        "мартин руби дерево",
-        "мартин руби деревья",
+        "мартин дерево",
     }
 )
 _GATHER_STONE_PHRASES = frozenset(
     {
-        "мартин добывай камень",
-        "мартин добывай камни",
+        "мартин камень",
     }
 )
 _REPAIR_RESTOCK_PHRASES = frozenset(
     {
-        "мартин ремонтируй",
-        "мартин ремонтируй и пополняй",
+        "мартин ремонт",
     }
 )
 

@@ -1,0 +1,93 @@
+{
+  "base_commit": "c7406a2a5009c218353565ab0093a902d68ffd11",
+  "incoming_app_commit": "844234a628ed8e898835ac1e9768f0bbacdcaf91",
+  "backend_commit": "7f32453ff8b875789700e302ccd982aab8bc8653",
+  "method": "file-level three-way merge; no Git merge commit; original A13 unchanged",
+  "files": [
+    {
+      "path": "MartinAI/chasm/A7_COMBAT_COMPAT.json",
+      "merge": "incoming-only",
+      "sha256": "c33574f8b622704df662037390c6e6fefccbd82e5e3cb1310e07e9354b2b0683"
+    },
+    {
+      "path": "MartinAI/martin_ai/client.py",
+      "merge": "incoming-only",
+      "sha256": "81e117384b8eece3bca43e4196b02aec58fe413b48a8b7ee03dfe14113831d6d"
+    },
+    {
+      "path": "MartinAI/martin_ai/errors.py",
+      "merge": "incoming-only",
+      "sha256": "35e3b290b6e1dfb931d6bbed93232ad9cbfcc351869581d7790ce27fee91dbdb"
+    },
+    {
+      "path": "MartinAI/martin_ai/panel_status.py",
+      "merge": "three-way",
+      "sha256": "bda333e08b7d4de1501864dbb314133bfa328c6d9521dc5dafa58020aac1fe75"
+    },
+    {
+      "path": "MartinAI/martin_ai/unified_gui.py",
+      "merge": "three-way",
+      "sha256": "2cb8e494f20482d8fc320ef37c448bc44a9a53845400e68f13f9def629b4429a"
+    },
+    {
+      "path": "MartinAI/martin_integration/catalog.py",
+      "merge": "incoming-only",
+      "sha256": "e84ff105319f20aa5305ea397cab5b6dbc3650ab434af9641716b6d7f132554d"
+    },
+    {
+      "path": "MartinAI/tests/conftest.py",
+      "merge": "incoming-only",
+      "sha256": "92d88692cc72f805abe53f46a47a7af448dc895b6e527c1e45e796e595335f10"
+    },
+    {
+      "path": "MartinAI/tests/test_client.py",
+      "merge": "incoming-only",
+      "sha256": "df2a0fe71039bc148d76d4578180949991d98d064ba6052b2911d0b18490af63"
+    },
+    {
+      "path": "MartinAI/tests/test_integration_catalog.py",
+      "merge": "incoming-only",
+      "sha256": "343ccc76c2a194c57673a39dc1cdb2c3653c8fb586392688e9336c50298f5605"
+    },
+    {
+      "path": "MartinAI/tests/test_integration_contract.py",
+      "merge": "incoming-only",
+      "sha256": "eacb209cdb8cf52c6f07e78be60bbaa514ee5bf87eceb7fb3610d390fe49b166"
+    },
+    {
+      "path": "MartinAI/tests/test_integration_protocol.py",
+      "merge": "incoming-only",
+      "sha256": "1520b0366bd3c90193ac4f4205f071c6ceac4807f38e61f74fecc63ff681aa23"
+    },
+    {
+      "path": "MartinAI/tests/test_panel_a132.py",
+      "merge": "three-way",
+      "sha256": "703f944ad7d9cb77e898e6f6a945d48d9f778f17ef5d3438030e80e59ede17b1"
+    },
+    {
+      "path": "docs/MENU_VOICE_EXPANSION_CODEX_AUDIT.md",
+      "merge": "new-incoming",
+      "sha256": "b86814edcd2a1e0951e311cb9f50192c36435ddef1ed824ea62f397f392b1114"
+    },
+    {
+      "path": "docs/MENU_VOICE_EXPANSION_CODEX_REAUDIT.md",
+      "merge": "new-incoming",
+      "sha256": "abe1fbc9ae29c2b5aa2feaaad83f87a18d801a70d8d5e5284647e43c48cebf9f"
+    },
+    {
+      "path": "docs/MENU_VOICE_EXPANSION_HANDOFF.md",
+      "merge": "new-incoming",
+      "sha256": "a53ac6ac5deab90743c822513d9f700b586538e19a35e1d1d4683db8c99d2cb7"
+    },
+    {
+      "path": "docs/MIMO_TASK_F2_STALE_CONFIRMATION_EN.md",
+      "merge": "new-incoming",
+      "sha256": "829d6d80f79d0a2b9f8627b762a7781364d241ee424bd593b3ab9820a9c2f946"
+    },
+    {
+      "path": "docs/compose/spec/menu-voice-expansion.md",
+      "merge": "new-incoming",
+      "sha256": "0be3a5bbf7ae63a1d9d4a957a871cc5523e124d9313c1ecad084db8158b7406f"
+    }
+  ]
+}

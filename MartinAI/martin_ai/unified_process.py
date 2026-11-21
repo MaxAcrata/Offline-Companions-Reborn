@@ -98,7 +98,12 @@ class UnifiedProcess:
 
     def accept_microphone_event(self, frame):
         stage = frame.get("stage")
-        if stage not in {"microphone_opened", "mic_off", "recording_error"}:
+        if stage not in {
+            "microphone_opened",
+            "mic_off",
+            "recording_error",
+            "stt_load_error",
+        }:
             return True
         if frame.get("request_id") != self.mic_request:
             return False
@@ -128,6 +133,8 @@ class UnifiedProcess:
                 else None
             )
             env = child_environment()
+            # Use the same pinned runtime already verified by this owner.
+            env["MARTIN_VOICE_RUNTIME"] = settings["voice_project"]
             if self.token:
                 env["MARTINBRIDGE_TOKEN"] = self.token
             self.process = subprocess.Popen(  # nosec B603
@@ -147,6 +154,7 @@ class UnifiedProcess:
                     {
                         "port": self.port,
                         "tts": speech_engine.load(PROJECT)["mode"],
+                        "tts_profile": speech_engine.load(PROJECT)["profile"],
                         "output_device": target["index"]
                         if target is not None
                         else None,

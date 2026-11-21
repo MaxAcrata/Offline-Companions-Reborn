@@ -1,0 +1,252 @@
+{
+  "source_commit": "f48d2d6",
+  "scope": "routing preview only; not backend approval",
+  "catalog_version": 2,
+  "entries": [
+    {
+      "command_id": "follow_player",
+      "phrases": [
+        "мартин за мной",
+        "мартин следуй за мной",
+        "мартин иди за мной"
+      ],
+      "ru_label": "Иди за мной",
+      "menu_category": "movement",
+      "required_capability": "bridge.command.follow_player",
+      "confirmation": {
+        "mode": "none",
+        "note": "No spoken confirmation; the four legacy actions never claim execution_verified.",
+        "expected_observation": null,
+        "phrase": null,
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "gather_wood",
+      "phrases": [
+        "мартин собирай дерево",
+        "мартин руби дерево",
+        "мартин руби деревья"
+      ],
+      "ru_label": "Собирай дерево",
+      "menu_category": "gather",
+      "required_capability": "bridge.command.gather_wood",
+      "confirmation": {
+        "mode": "none",
+        "note": "No spoken confirmation; the four legacy actions never claim execution_verified.",
+        "expected_observation": null,
+        "phrase": null,
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "gather_stone",
+      "phrases": [
+        "мартин добывай камень",
+        "мартин добывай камни"
+      ],
+      "ru_label": "Добывай камень",
+      "menu_category": "gather",
+      "required_capability": "bridge.command.gather_stone",
+      "confirmation": {
+        "mode": "none",
+        "note": "No spoken confirmation; the four legacy actions never claim execution_verified.",
+        "expected_observation": null,
+        "phrase": null,
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "repair_restock",
+      "phrases": [
+        "мартин займись ремонтом",
+        "мартин ремонтируй",
+        "мартин ремонтируй и пополняй"
+      ],
+      "ru_label": "Ремонтируй и пополняй",
+      "menu_category": "maintenance",
+      "required_capability": "bridge.command.repair_restock",
+      "confirmation": {
+        "mode": "none",
+        "note": "No spoken confirmation; the four legacy actions never claim execution_verified.",
+        "expected_observation": null,
+        "phrase": null,
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "set_combat_mode_melee",
+      "phrases": [
+        "мартин контакт"
+      ],
+      "ru_label": "Ок, атака.",
+      "menu_category": "combat_mode",
+      "required_capability": "bridge.command.set_combat_mode_melee",
+      "confirmation": {
+        "mode": "stance_readback",
+        "note": "Spoken only after a completed receipt with matching stance read-back; execution_verified stays false.",
+        "expected_observation": "stance_3",
+        "phrase": "Ок, атака.",
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "set_combat_mode_balanced",
+      "phrases": [
+        "мартин защита"
+      ],
+      "ru_label": "Ок, защита.",
+      "menu_category": "combat_mode",
+      "required_capability": "bridge.command.set_combat_mode_balanced",
+      "confirmation": {
+        "mode": "stance_readback",
+        "note": "Spoken only after a completed receipt with matching stance read-back; execution_verified stays false.",
+        "expected_observation": "stance_0",
+        "phrase": "Ок, защита.",
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "set_combat_mode_ranged",
+      "phrases": [
+        "мартин дистанция"
+      ],
+      "ru_label": "Ок, дистанция.",
+      "menu_category": "combat_mode",
+      "required_capability": "bridge.command.set_combat_mode_ranged",
+      "confirmation": {
+        "mode": "stance_readback",
+        "note": "Spoken only after a completed receipt with matching stance read-back; execution_verified stays false.",
+        "expected_observation": "stance_2",
+        "phrase": "Ок, дистанция.",
+        "cancel_phrase": null,
+        "cancel_observation": null
+      }
+    },
+    {
+      "command_id": "toggle_gather_ore",
+      "phrases": [
+        "мартин металл"
+      ],
+      "ru_label": "Ок, режим добычи металла включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_gather_ore",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_3",
+        "phrase": "Ок, режим добычи металла включён.",
+        "cancel_phrase": "Ок, добыча металла отменена.",
+        "cancel_observation": "mode_0"
+      }
+    },
+    {
+      "command_id": "toggle_forage",
+      "phrases": [
+        "мартин ягоды"
+      ],
+      "ru_label": "Ок, режим сбора ягод включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_forage",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_5",
+        "phrase": "Ок, режим сбора ягод включён.",
+        "cancel_phrase": "Ок, сбор ягод отменён.",
+        "cancel_observation": "mode_0"
+      }
+    },
+    {
+      "command_id": "toggle_smelt",
+      "phrases": [
+        "мартин плавка"
+      ],
+      "ru_label": "Ок, режим плавки включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_smelt",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_6",
+        "phrase": "Ок, режим плавки включён.",
+        "cancel_phrase": "Ок, плавка отменена.",
+        "cancel_observation": "mode_0"
+      }
+    },
+    {
+      "command_id": "toggle_hunt",
+      "phrases": [
+        "мартин охота"
+      ],
+      "ru_label": "Ок, режим охоты включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_hunt",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_7",
+        "phrase": "Ок, режим охоты включён.",
+        "cancel_phrase": "Ок, охота отменена.",
+        "cancel_observation": "mode_0"
+      }
+    },
+    {
+      "command_id": "toggle_farm",
+      "phrases": [
+        "мартин ферма"
+      ],
+      "ru_label": "Ок, режим работы на ферме включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_farm",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_8",
+        "phrase": "Ок, режим работы на ферме включён.",
+        "cancel_phrase": "Ок, работа на ферме отменена.",
+        "cancel_observation": "mode_0"
+      }
+    },
+    {
+      "command_id": "toggle_fish",
+      "phrases": [
+        "мартин рыба"
+      ],
+      "ru_label": "Ок, режим рыбалки включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_fish",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_9",
+        "phrase": "Ок, режим рыбалки включён.",
+        "cancel_phrase": "Ок, рыбалка отменена.",
+        "cancel_observation": "mode_0"
+      }
+    },
+    {
+      "command_id": "toggle_cook",
+      "phrases": [
+        "мартин кухня"
+      ],
+      "ru_label": "Ок, режим готовки включён.",
+      "menu_category": "work_mode",
+      "required_capability": "bridge.command.toggle_cook",
+      "confirmation": {
+        "mode": "toggle_readback",
+        "note": "Spoken only after a completed receipt whose observed mode read-back matches the applied target (mode_N on activation, mode_0 on cancellation); execution_verified stays false.",
+        "expected_observation": "mode_17",
+        "phrase": "Ок, режим готовки включён.",
+        "cancel_phrase": "Ок, готовка отменена.",
+        "cancel_observation": "mode_0"
+      }
+    }
+  ]
+}

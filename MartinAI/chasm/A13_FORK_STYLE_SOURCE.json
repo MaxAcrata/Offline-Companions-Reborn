@@ -1,0 +1,10 @@
+{
+  "fork_branch": "codex/silero-tts",
+  "fork_head": "7d41460",
+  "note": "Uncommitted source snapshot; selective port, no merge",
+  "sha256": {
+    "speech_styles.py": "8858d2b54592fde45b260abe1c3088b034fddf07a68dcb00cbb6e678fecf49ed",
+    "silero_worker.py": "a55b2c8917ec5a6c1852b882d8fd139e1527e85f628b748b1610c9fb443d6193",
+    "speech_engine.py": "0a78ac9e728688e215a16f2d63d7aa6732cf9c373d921b5c1a0dccdcbd35dbb9"
+  }
+}

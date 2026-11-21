@@ -55,6 +55,22 @@ def accept_memory_event(event) -> bool:
         "error",
     }:
         return isinstance(value, str)
+    if kind == "turn_metrics":
+        return (
+            isinstance(value, dict)
+            and set(value) == {"source", "total_ms", "generation_ms"}
+            and isinstance(value["source"], str)
+            and value["source"] in {"model", "bridge"}
+            and type(value["total_ms"]) in (int, float)
+            and 0 <= value["total_ms"] <= 3_600_000
+            and (
+                value["generation_ms"] is None
+                or (
+                    type(value["generation_ms"]) in (int, float)
+                    and 0 <= value["generation_ms"] <= 3_600_000
+                )
+            )
+        )
     if kind in {"speech_request", "speech_binding"}:
         return isinstance(value, dict)
     if kind == "choice":

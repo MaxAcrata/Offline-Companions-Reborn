@@ -33,10 +33,12 @@ def main():
         return
     if sys.argv[1:]:
         raise ValueError("unknown_probe_option")
-    sys.path.insert(
-        0,
-        str(Path("D:/Projects/Offline-Companions-Reborn/COMBAT-VOICE-01/MartinVoice")),
-    )
+    from martin_ai.character_launcher import selected_voice_project, verify_combat
+
+    project = Path(__file__).resolve().parents[1]
+    combat = selected_voice_project(project)
+    verify_combat(project, combat)
+    sys.path.insert(0, str(combat / "MartinVoice"))
     from martin_voice.audio_input import list_input_devices
 
     print(

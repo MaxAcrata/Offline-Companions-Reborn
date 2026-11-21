@@ -56,6 +56,16 @@ def default_settings():
     }
 
 
+def selected_voice_project(project):
+    """Read the selected pinned runtime without creating launcher defaults."""
+    path = bound(project / STATE_NAME / "launcher-settings.json", project)
+    data = read_json(path) if path.exists() else default_settings()
+    value = data.get("voice_project")
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        raise HomeError("invalid_launcher_settings")
+    return Path(value)
+
+
 def load_settings(project):
     path = state_root(project) / "launcher-settings.json"
     data = read_json(path) if path.exists() else default_settings()

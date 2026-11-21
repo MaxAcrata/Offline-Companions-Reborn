@@ -10,18 +10,13 @@ from martin_ai.cli import main
 from martin_ai.errors import MartinAIError
 from martin_ai.text_commands import parse_text_command
 
-PHRASES = ["Мартин, за мной", "Мартин, следуй за мной", "Мартин, иди за мной"]
+PHRASES = ["Мартин, за мной", "Мартин, дерево", "Мартин, ремонт"]
 
 COMMAND_PHRASES = [
     ("Мартин, за мной", "follow_player"),
-    ("Мартин, следуй за мной", "follow_player"),
-    ("Мартин, иди за мной", "follow_player"),
-    ("Мартин, руби дерево", "gather_wood"),
-    ("Мартин, руби деревья", "gather_wood"),
-    ("Мартин, добывай камень", "gather_stone"),
-    ("Мартин, добывай камни", "gather_stone"),
-    ("Мартин, ремонтируй", "repair_restock"),
-    ("Мартин, ремонтируй и пополняй", "repair_restock"),
+    ("Мартин, дерево", "gather_wood"),
+    ("Мартин, камень", "gather_stone"),
+    ("Мартин, ремонт", "repair_restock"),
 ]
 
 
@@ -32,32 +27,47 @@ def test_four_commands_phrase_map(phrase, command):
 
 @pytest.mark.parametrize("phrase", PHRASES)
 def test_supported_phrases(phrase):
-    assert parse_text_command(phrase) == "follow_player"
+    assert parse_text_command(phrase) in {
+        "follow_player",
+        "gather_wood",
+        "gather_stone",
+        "repair_restock",
+    }
 
 
 @pytest.mark.parametrize(
     "phrase",
     [
         "мартин за мной",
-        "МАРТИН, СЛЕДУЙ ЗА МНОЙ!",
-        "мАрТиН, ИдИ зА мНоЙ?",
+        "МАРТИН, ЗА МНОЙ!",
+        "мАрТиН, зА мНоЙ?",
         "  Мартин,   за   мной   ",
-        "\tМартин,\nследуй\tза\r\nмной\t",
-        "Мартин,\u00a0иди\u202fза\u00a0мной",
+        "\tМартин,\nза\tмной\t",
+        "Мартин,\u00a0за\u00a0мной",
         "Мартин... за мной!!!",
         "«Мартин, за мной!»",
-        "„Мартин: следуй за мной…“",
-        "“Мартин; иди за мной?”",
+        "„Мартин: за мной…“",
+        "“Мартин; за мной?”",
         "[Мартин] (за мной).",
-        "{Мартин} — следуй – за - мной!",
+        "{Мартин} — за - мной!",
         "'Мартин, за мной'",
-        "‘Мартин, иди за мной’",
+        "‘Мартин, за мной’",
         '"Мартин, за мной"',
-        "Мартин,следуй за мной",
+        "Мартин,за мной",
+        "мартин дерево",
+        "МАРТИН, ДЕРЕВО!",
+        "Мартин... дерево!!!",
+        "«Мартин, камень!»",
+        "Мартин,ремонт",
     ],
 )
 def test_normalized_variants(phrase):
-    assert parse_text_command(phrase) == "follow_player"
+    assert parse_text_command(phrase) in {
+        "follow_player",
+        "gather_wood",
+        "gather_stone",
+        "repair_restock",
+    }
 
 
 @pytest.mark.parametrize(
@@ -164,7 +174,12 @@ def test_text_uses_existing_http_client_and_preserves_result(
     assert len(posts) == 1 and posts[0].args == ("POST", "/v1/commands")
     body = json.loads(posts[0].kwargs["body"])
     assert set(body) == {"command", "client_request_id"}
-    assert body["command"] == "follow_player"
+    expected_command = {
+        "Мартин, за мной": "follow_player",
+        "Мартин, дерево": "gather_wood",
+        "Мартин, ремонт": "repair_restock",
+    }[phrase]
+    assert body["command"] == expected_command
     assert uuid.UUID(body["client_request_id"]).version == 4
     assert posts[0].kwargs["headers"]["Authorization"] == "Bearer " + token
     assert wire.requests("GET")[-1].args == (
@@ -177,9 +192,9 @@ def test_text_uses_existing_http_client_and_preserves_result(
 @pytest.mark.parametrize(
     "phrase,command",
     [
-        ("Мартин, руби дерево", "gather_wood"),
-        ("Мартин, добывай камень", "gather_stone"),
-        ("Мартин, ремонтируй", "repair_restock"),
+        ("Мартин, дерево", "gather_wood"),
+        ("Мартин, камень", "gather_stone"),
+        ("Мартин, ремонт", "repair_restock"),
     ],
 )
 def test_work_mode_phrase_posts_command_name(
@@ -263,17 +278,23 @@ def test_text_connection_errors_safe(
     assert not wire.requests("POST")
 
 
-def test_text_retry_keeps_same_uuid(token, monkeypatch, capsys, wire, health, record):
+def test_text_pre_send_failure_retries(
+    token, monkeypatch, capsys, wire, health, record
+):
+    # Pre-send failure (connect): nothing left the client — the CLI path retries
+    # once and succeeds; only the successful attempt reaches request() (S2.8).
     monkeypatch.setenv("MARTINBRIDGE_TOKEN", token)
     wire.add(health)
     wire.add(health)
-    wire.fail(TimeoutError())
+    wire.fail(ConnectionRefusedError(), phase="connect")
     wire.add(health)
     wire.add(record, status=202)
     assert main(["text", PHRASES[0], "--no-wait"]) == 0
     assert json.loads(capsys.readouterr().out) == record
     posts = wire.requests("POST")
-    assert len(posts) == 2 and posts[0].kwargs["body"] == posts[1].kwargs["body"]
+    assert len(posts) == 1
+    body = json.loads(posts[0].kwargs["body"])
+    assert uuid.UUID(body["client_request_id"]).version == 4
 
 
 def test_text_missing_session_no_post(token, monkeypatch, capsys, wire, health):

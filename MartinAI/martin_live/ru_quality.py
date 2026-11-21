@@ -179,7 +179,12 @@ class RussianTranscriber:
         return self.inner.load_seconds
 
     def load(self):
-        self.inner.load()
+        try:
+            self.inner.load()
+        except Exception:
+            # Do not expose model paths or exception text through the UI protocol.
+            self.emit("stt_load_error", reason="stt_model_unavailable")
+            raise
 
     def transcribe(self, wav_path):
         if not self.is_ready:

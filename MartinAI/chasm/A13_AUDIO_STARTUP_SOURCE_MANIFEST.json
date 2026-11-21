@@ -1,0 +1,28 @@
+{
+  "base": "c7406a2a5009c218353565ab0093a902d68ffd11",
+  "note": "Cumulative A13 features plus audio/startup fix",
+  "sha256": {
+    "MartinAI/martin_ai/character_humor.py": "ded29d4f4647303a987d3e969eda82dcfec30e24103f24a25c5f3e50323358d4",
+    "MartinAI/martin_ai/chasm_dialogue.py": "573b3036c0a658038fe9e149792f24dd67665797799c1109b5f79e40da5f7c05",
+    "MartinAI/martin_ai/chasm_memory_a4.py": "c8db06041853d2736b38e7681a0f3691e06cc0fa6a9a83c97633afaa79a21d74",
+    "MartinAI/martin_ai/chasm_text.py": "216ff252f0252736f2f9e1d74fb9de97787b2c6a12ba3cd08d25e62fa359f89b",
+    "MartinAI/martin_ai/factual_queries.py": "74406727c1ed75543d55d013481b8123344dc12c9ce52039ac50f52abfa0adea",
+    "MartinAI/martin_ai/panel_status.py": "e5eaf8dc8020d891d7649b6b383cc21c379e6521a4a87fb453c049e0389076eb",
+    "MartinAI/martin_ai/silero_worker.py": "a55b2c8917ec5a6c1852b882d8fd139e1527e85f628b748b1610c9fb443d6193",
+    "MartinAI/martin_ai/speech_engine.py": "827657025b6c221843a53ee944133ce9765929535a303d030b5c17aeb7bfdaf8",
+    "MartinAI/martin_ai/speech_styles.py": "8858d2b54592fde45b260abe1c3088b034fddf07a68dcb00cbb6e678fecf49ed",
+    "MartinAI/martin_ai/ui_state.py": "03c72e2e7a91848682392afc63af5667d7b4310187414ee33832b696764ee694",
+    "MartinAI/martin_ai/unified_gui.py": "a2d6b91dbb34cf4d37163b995df53548aca09e2a6f363cca6e0116f4eecf5e72",
+    "MartinAI/martin_ai/unified_process.py": "2ca014b9ea758ec7e8297c9fd6ef433420f94c6c9b5b43bf4a44d76a67f40abc",
+    "MartinAI/martin_ai/voice_dialogue.py": "f531449fb89e1a603e3015ccf4183be953841cc35825bb3daf352802ab768b45",
+    "MartinAI/martin_integration/router.py": "f4c750437e6b8e5cabdcdc7997ac6fc97863ae9d2949138875f76e53131ea30b",
+    "MartinAI/martin_live/live_policy.py": "c56c40bcc7954c72a3b6e36664dc0d902eecf89f46182abd9ff6d126a90a5aa9",
+    "MartinAI/martin_live/silero.py": "bff33e8b332582711bd97b74ebfc10a7a0756b6b68535b8dc4310d6e403d24e1",
+    "MartinAI/martin_live/voice_worker.py": "09f5ff59e60355ffaa02ce0351a38113d46d576d9232b28d4b08f8093474690f",
+    "MartinAI/tests/test_audio_startup_fix.py": "d5bd93a3468b4f5f4910a675c826314ec8deda3416c23c1cda7b7bd368dbcd63",
+    "MartinAI/tests/test_character_humor.py": "f03948a0ca53f334ba26fc24df02d4682c37db61e412e8c56bcd3ec1fb5d7fe2",
+    "MartinAI/tests/test_factual_a133.py": "3ef8c45370b6970958c8785eb70a410153a39e81ef0e027f4c98d2f9b2d61f16",
+    "MartinAI/tests/test_natural_conversation.py": "4e57360936102410ecf5487d826340bd1cce27b4c116470e1a871b769ab40588",
+    "MartinAI/tests/test_panel_a132.py": "f4290b037bdacb49a3f2f772a3a906075f6adf43e19dd47d5d8fd3ae8ba6403a"
+  }
+}

@@ -109,6 +109,7 @@ def resolve(
     memory_status: str,
     generation_current: int | None,
     session_current: SessionIdentity | None,
+    allow_unaddressed_dialogue: bool = False,
 ) -> RouteDecision:
     """Stage 2: decide exactly one terminal route for one utterance.
 
@@ -132,10 +133,14 @@ def resolve(
             return RouteDecision(ROUTE_BLOCKED, intent, REASON_COMMAND_CHANNEL_DISABLED)
         return RouteDecision(ROUTE_COMMAND, intent, REASON_EXACT_CATALOG_MATCH)
 
-    if not frame.addressed:
+    if not frame.addressed and not allow_unaddressed_dialogue:
         return RouteDecision(ROUTE_REJECTED, intent, REASON_UNADDRESSED)
     if memory_status == protocol.MEMORY_READY:
-        return RouteDecision(ROUTE_DIALOGUE, intent, REASON_ADDRESSED_DIALOGUE)
+        return RouteDecision(
+            ROUTE_DIALOGUE,
+            intent,
+            REASON_ADDRESSED_DIALOGUE if frame.addressed else "unaddressed_dialogue",
+        )
     if memory_status == "busy":
         # The question is NOT buffered and NOT sent later automatically.
         return RouteDecision(ROUTE_BLOCKED, intent, REASON_MEMORY_BUSY)
@@ -155,9 +160,17 @@ class Router:
     deferred work exists: a blocked question is never buffered.
     """
 
-    def __init__(self, *, dedupe_capacity: int = DEFAULT_DEDUPE_CAPACITY) -> None:
+    def __init__(
+        self,
+        *,
+        dedupe_capacity: int = DEFAULT_DEDUPE_CAPACITY,
+        allow_unaddressed_dialogue: bool = False,
+    ) -> None:
         if dedupe_capacity < 1:
             raise ValueError("dedupe_capacity must be positive")
+        if type(allow_unaddressed_dialogue) is not bool:
+            raise ValueError("invalid_dialogue_mode")
+        self._allow_unaddressed_dialogue = allow_unaddressed_dialogue
         self._capacity = dedupe_capacity
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._generation: int | None = None
@@ -301,4 +314,5 @@ class Router:
             memory_status=self._memory_status,
             generation_current=self._generation,
             session_current=self._session,
+            allow_unaddressed_dialogue=self._allow_unaddressed_dialogue,
         )

@@ -1,0 +1,10 @@
+{
+  "base": "c7406a2a5009c218353565ab0093a902d68ffd11",
+  "sha256": {
+    "MartinAI/martin_ai/factual_queries.py": "74406727c1ed75543d55d013481b8123344dc12c9ce52039ac50f52abfa0adea",
+    "MartinAI/martin_ai/chasm_dialogue.py": "2da9c39bfd12f70976c6edae910e20ef8aa34ee8fbe48cc45ad331b02aad9343",
+    "MartinAI/martin_ai/chasm_text.py": "08b2546b044c381bc8a8ce7ae475505454343e6b92274640763c9361f5e63c2e",
+    "MartinAI/martin_ai/unified_gui.py": "d20955b4efddf8f91ee9afcb6c1b98d6488d3aed05b0093e1573a7c87a4e316b",
+    "MartinAI/tests/test_factual_a133.py": "3ef8c45370b6970958c8785eb70a410153a39e81ef0e027f4c98d2f9b2d61f16"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-21",
+  "backend": "7f32453ff8b875789700e302ccd982aab8bc8653",
+  "runtime_path": "D:/Projects/Ai-character-A13-runtime",
+  "sha256": {
+    "MartinAI/martin_ai/character_launcher.py": "8dadf9b13627247a197d095835997fb65101a4bae8acb15c46d7f4ac30f591ac",
+    "MartinAI/martin_ai/unified_process.py": "28224c8a17c32597d478843861c24831cc58b4dd06c99b3e96e231b650ca3755",
+    "MartinAI/martin_ai/a13_device_probe.py": "ccb189a4d273e6845ab9a8a9cb3a20819923981d8c01191ab65c1817d91fd537",
+    "MartinAI/martin_ai/a13_preflight.py": "dfb1db658c075829a62a3fa8542f357caa79b083c87f3546ed726682a9b4eb35",
+    "MartinAI/martin_ai/audio_devices.py": "852bf144079d6fa97a2eb64c7f1de807b22c5ee1d82078cd41dee8ee8508312c",
+    "MartinAI/martin_live/voice_worker.py": "ebf1d5049f440f673b1f4c9a7f266a9c122b4dd662dd2d3860e49e96eab0032d",
+    "MartinAI/tests/test_pinned_runtime_selection.py": "9edbb671653f2b4788224aad296c7fa803d2d548f366ad9c7c79ee153b953873"
+  }
+}

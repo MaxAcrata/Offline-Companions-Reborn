@@ -125,13 +125,17 @@ def test_real_http_framing_all_routes(token, server, health):
     assert json.loads(body)["command"] == "follow_player"
 
 
-def test_real_lost_post_reply_is_deduplicated(token, server):
+def test_real_lost_post_reply_is_not_reposted(token, server):
+    # S2.8: an ambiguous loss (reply dropped after the server accepted the POST)
+    # must not re-POST a protected command — one attempt only. The server-side
+    # request-id dedup stays covered by the store-level tests.
+    from martin_ai.errors import RequestTimeout, ServerUnavailable
+
     port, stats = server
     stats.drop_first = True
-    result = BridgeClient(token, port=port).follow()
-    assert result["command_id"] == "abc123-1"
-    assert len(stats.posts) == 2 and stats.accepted == 1
-    assert stats.posts[0][2] == stats.posts[1][2]
+    with pytest.raises((RequestTimeout, ServerUnavailable)):
+        BridgeClient(token, port=port).follow()
+    assert len(stats.posts) == 1 and stats.accepted == 1
 
 
 @pytest.mark.parametrize(
@@ -141,8 +145,9 @@ def test_real_lost_post_reply_is_deduplicated(token, server):
         ("state", None),
         ("follow", None),
         ("text", "Мартин, за мной"),
-        ("text", "Мартин, следуй за мной"),
-        ("text", "Мартин, иди за мной"),
+        ("text", "Мартин, дерево"),
+        ("text", "Мартин, камень"),
+        ("text", "Мартин, ремонт"),
     ],
 )
 def test_cli_subprocess_outside_project(token, server, tmp_path, command, phrase):

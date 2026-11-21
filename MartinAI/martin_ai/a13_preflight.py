@@ -9,7 +9,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 
 from . import speech_engine
-from .character_launcher import COMBAT_ROOT, verify_combat
+from .character_launcher import selected_voice_project, verify_combat
 from .chasm_memory_policy import HomeError
 from .engine_settings import validate as validate_engine
 from .voice_dialogue import child_environment, resolve_index, runtime_python
@@ -20,7 +20,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 def probe_devices():
     # Avoid the normal GUI probe: it creates launcher defaults on first use.
-    verify_combat(PROJECT, COMBAT_ROOT)
+    verify_combat(PROJECT, selected_voice_project(PROJECT))
     result = subprocess.run(  # nosec B603
         [runtime_python(), str(PROJECT / "martin_ai/a13_device_probe.py")],
         cwd=PROJECT,

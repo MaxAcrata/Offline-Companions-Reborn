@@ -20,6 +20,9 @@ def health():
         "game_session": "active",
         "session_epoch": 3,
         "world_uid": "42",
+        # S28-2: the default fixture represents a post-S2.8 Bridge; tests that
+        # model a pre-S2.8 server drop this key.
+        "legacy_toggle_contract": "repeat_cancel_v1",
     }
 
 
@@ -57,14 +60,23 @@ def wire(monkeypatch):
             self.pending.append(response)
             return response
 
-        def fail(self, error):
-            self.pending.append(error)
+        def fail(self, error, *, phase="send"):
+            # phase="send" (default): fires on request() — the connection is up,
+            # so the loss is ambiguous (Codex audit F1). phase="connect": fires
+            # on connect() — nothing was sent yet.
+            self.pending.append(error if phase == "send" else (phase, error))
 
         def connect(self, *args, **kwargs):
             self.addresses.append((args, kwargs))
             connection = Mock()
             next_reply = self.pending.pop(0)
-            if isinstance(next_reply, BaseException):
+            if isinstance(next_reply, tuple):
+                phase, error = next_reply
+                if phase == "connect":
+                    connection.connect.side_effect = error
+                else:
+                    connection.request.side_effect = error
+            elif isinstance(next_reply, BaseException):
                 connection.request.side_effect = next_reply
             else:
                 connection.getresponse.return_value = next_reply
@@ -73,7 +85,11 @@ def wire(monkeypatch):
 
         def requests(self, method=None):
             calls = [connection.request.call_args for connection in self.connections]
-            return [call for call in calls if method is None or call.args[0] == method]
+            return [
+                call
+                for call in calls
+                if call is not None and (method is None or call.args[0] == method)
+            ]
 
     result = Wire()
     monkeypatch.setattr("martin_ai.client.http.client.HTTPConnection", result.connect)

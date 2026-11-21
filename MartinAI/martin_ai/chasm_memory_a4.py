@@ -256,6 +256,9 @@ def main(
                             answer = dialogue.ask(text)
                             if events is not None:
                                 events("answer", answer)
+                                metrics = getattr(dialogue, "last_turn_metrics", None)
+                                if isinstance(metrics, dict):
+                                    events("turn_metrics", metrics)
                             print(
                                 f"Мартин> {answer}"
                                 f"\n[{time.monotonic() - started:.1f} s]"

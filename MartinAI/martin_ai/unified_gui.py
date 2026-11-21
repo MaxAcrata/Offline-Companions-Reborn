@@ -7,7 +7,15 @@ import uuid
 from pathlib import Path
 from tkinter import ttk
 
-from . import audio_devices, dialogue_gui, panel_status
+from . import (
+    audio_devices,
+    character_humor,
+    dialogue_gui,
+    factual_queries,
+    panel_status,
+    speech_engine,
+    speech_styles,
+)
 from .character_launcher import bridge_credentials
 from .chasm_memory_policy import read_json
 from .unified_process import UnifiedProcess
@@ -19,11 +27,15 @@ class Panel(dialogue_gui.Panel):
         "A13 · профиль Ai-character-A13 · память и голосовые игровые команды"
     )
     panel_footer = (
-        "PTT: левый CTRL · текстовый ввод — только диалог. "
+        "PTT: левый CTRL · без имени — разговор; «Мартин» + точная команда — действие. "
         "Микрофон и вывод голоса выбираются независимо."
     )
 
     def __init__(self, root):
+        self.humor_mode = character_humor.load(dialogue_gui.PROJECT)["mode"]
+        self.tts_profile = speech_engine.load(dialogue_gui.PROJECT).get(
+            "profile", "neutral"
+        )
         self.audio_ready = False
         self.sound_test_pending = False
         self.audio_generation = 0
@@ -64,13 +76,26 @@ class Panel(dialogue_gui.Panel):
         super().build()
         self.root.title("Martin — A13 · ввод и вывод звука")
         self.build_output_controls()
+        ttk.Label(self.tts_combo.master, text="Стиль Silero:").pack(
+            side="left", padx=(10, 4)
+        )
+        self.tts_profile_combo = ttk.Combobox(
+            self.tts_combo.master,
+            state="readonly",
+            width=17,
+            values=list(speech_styles.PROFILES.values()),
+        )
+        self.tts_profile_combo.current(
+            list(speech_styles.PROFILES).index(self.tts_profile)
+        )
+        self.tts_profile_combo.pack(side="left")
         row = ttk.Frame(self.on_button.master.master)
         row.pack(fill="x", before=self.on_button.master, pady=(0, 5))
         self.commands = tk.BooleanVar(value=True)
         self.cue = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             row,
-            text="Игровые команды (7 действий)",
+            text="Игровые команды (14 действий)",
             variable=self.commands,
             command=self.sync_audio,
         ).pack(side="left")
@@ -96,7 +121,11 @@ class Panel(dialogue_gui.Panel):
         tabs = self.chat.master.master
         help_text = self.make_text(tabs)
         tabs.add(help_text.master, text="Команды и помощь")
-        self.append(help_text, panel_status.command_help())
+        self.append(
+            help_text,
+            panel_status.command_help() + "\n\n" + factual_queries.question_help(),
+        )
+        self.build_character_controls(tabs)
         cfg = (
             Path(os.environ["APPDATA"])
             / "r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg"
@@ -105,6 +134,51 @@ class Panel(dialogue_gui.Panel):
             _, self.audio_port = bridge_credentials(cfg)
         except Exception:
             self.audio_port = 8765
+
+    def build_character_controls(self, tabs):
+        frame = ttk.Frame(tabs, padding=14)
+        tabs.add(frame, text="Характер")
+        row = ttk.Frame(frame)
+        row.pack(fill="x")
+        ttk.Label(row, text="Юмор Martin:").pack(side="left", padx=(0, 8))
+        self.humor_combo = ttk.Combobox(
+            row, state="readonly", width=18, values=list(character_humor.MODES.values())
+        )
+        self.humor_combo.current(list(character_humor.MODES).index(self.humor_mode))
+        self.humor_combo.pack(side="left")
+        self.humor_apply = ttk.Button(row, text="Применить", command=self.apply_humor)
+        self.humor_apply.pack(side="left", padx=8)
+        ttk.Label(
+            frame,
+            wraplength=780,
+            text=(
+                "Лёгкий сухой юмор только в обычном диалоге. "
+                "Игровые подтверждения и ответы Bridge остаются точными. "
+                "Режим применяется к следующему вопросу без перезапуска. "
+                "Стиль Silero меняет звучание отдельно от содержания."
+            ),
+        ).pack(anchor="w", pady=12)
+
+    def apply_humor(self):
+        if not self.engine_idle() or self.sound_test_pending:
+            return False
+        index = self.humor_combo.current()
+        if not 0 <= index < len(character_humor.MODES):
+            return False
+        mode = list(character_humor.MODES)[index]
+        try:
+            character_humor.save(dialogue_gui.PROJECT, mode)
+        except (dialogue_gui.HomeError, OSError):
+            self.say(
+                "Система", "Не удалось сохранить режим юмора; прежний выбор сохранён."
+            )
+            return False
+        self.humor_mode = mode
+        self.say(
+            "Система",
+            "Юмор: " + character_humor.MODES[mode] + ". Со следующего вопроса.",
+        )
+        return True
 
     def build_output_controls(self):
         output_row = ttk.Frame(self.on_button.master.master)
@@ -186,11 +260,18 @@ class Panel(dialogue_gui.Panel):
 
     def render(self):
         super().render()
+        if self.stage.get() == "Думаю":
+            self.stage.set("Жду ответ")
         idle = (
             self.engine_idle()
             and not self.output_scanning
             and not self.sound_test_pending
         )
+        self.tts_profile_combo.configure(
+            state="readonly" if idle and self.tts_mode != "piper" else "disabled"
+        )
+        self.humor_combo.configure(state="readonly" if idle else "disabled")
+        self.humor_apply.configure(state="normal" if idle else "disabled")
         self.output_combo.configure(state="readonly" if idle else "disabled")
         self.output_apply.configure(state="normal" if idle else "disabled")
         self.commands_status.set(
@@ -214,8 +295,14 @@ class Panel(dialogue_gui.Panel):
             self.stop_button.configure(state="normal")
 
     def can_test_sound(self):
+        applied = self.tts_combo.current() == list(speech_engine.MODES).index(
+            self.tts_mode
+        ) and self.tts_profile_combo.current() == list(speech_styles.PROFILES).index(
+            self.tts_profile
+        )
         return (
-            self.audio is not None
+            applied
+            and self.audio is not None
             and self.audio_ready
             and not self.audio.closed.is_set()
             and not self.closing
@@ -268,11 +355,32 @@ class Panel(dialogue_gui.Panel):
             self.last_status = data
 
     def apply_tts_engine(self):
-        previous = self.tts_mode
-        super().apply_tts_engine()
-        if previous != self.tts_mode:
-            self.restart_audio = True
-            self.audio.shutdown(expected=True)
+        if not self.engine_idle() or self.sound_test_pending:
+            return
+        index, style_index = self.tts_combo.current(), self.tts_profile_combo.current()
+        if not 0 <= index < len(speech_engine.MODES) or not 0 <= style_index < len(
+            speech_styles.PROFILES
+        ):
+            return
+        mode = list(speech_engine.MODES)[index]
+        profile = list(speech_styles.PROFILES)[style_index]
+        if (mode, profile) == (self.tts_mode, self.tts_profile):
+            return
+        try:
+            speech_engine.save(dialogue_gui.PROJECT, mode, profile)
+        except (dialogue_gui.HomeError, OSError):
+            self.say(
+                "Система",
+                "Не удалось применить голос/стиль. Прежняя настройка сохранена.",
+            )
+            return
+        self.tts_mode, self.tts_profile = mode, profile
+        self.say(
+            "Система", "Применён голос и стиль. История сохраняется; переподключаюсь."
+        )
+        self.restart_audio = True
+        self.audio.shutdown(expected=True)
+        self.reconnect()
 
     def start_memory(self):
         if self.restart_audio:
@@ -303,6 +411,8 @@ class Panel(dialogue_gui.Panel):
             self.show_error("audio_worker_failed")
             return
         self.audio.profile = self.quality_profile
+        self.last_status = None
+        self.sync_audio()
         super().on()
 
     def send(self, text):
@@ -348,6 +458,19 @@ class Panel(dialogue_gui.Panel):
         is_memory = (
             source == "memory" or isinstance(source, tuple) and source[0] == "memory"
         )
+        if is_memory and kind == "turn_metrics":
+            if isinstance(value, dict):
+                self.write(
+                    "Задержка диалога: "
+                    + str(
+                        {
+                            key: value[key]
+                            for key in ("source", "total_ms", "generation_ms")
+                            if key in value
+                        }
+                    )
+                )
+            return
         if is_memory and kind == "speech_binding":
             self.binding = dict(value)
             self.audio.control({"type": "bind", "session": self.binding})
@@ -372,6 +495,8 @@ class Panel(dialogue_gui.Panel):
                 stage = value.get("stage")
                 if stage == "worker_ready":
                     self.audio_ready = True
+                    self.last_status = None
+                    self.sync_audio()
                 if stage == "sound_test_done":
                     self.sound_test_pending = False
                     outcome = value.get("outcome")
@@ -389,8 +514,13 @@ class Panel(dialogue_gui.Panel):
                             ),
                         }.get(outcome, "Тест звука не завершён."),
                     )
+                if stage == "speech_metrics":
+                    self.write("Синтез речи, мс: " + str(value.get("synthesis_ms")))
                 if stage == "recording_started":
+                    self.write("PTT: запись начата.")
                     self.turn = None
+                if stage == "recorded":
+                    self.write("PTT: запись завершена; ожидаю распознавание.")
                 if stage == "speech":
                     super().handle("memory", "speech", value.get("value"))
                 elif stage == "dialogue":
@@ -413,6 +543,8 @@ class Panel(dialogue_gui.Panel):
                 elif stage == "recognized":
                     self.stt_state = "ready"
                     self.write("Распознано (RU): " + str(value.get("text", "")))
+                elif stage == "speech_error":
+                    self.say("Система", dialogue_gui.error_message(value.get("reason")))
                 elif stage == "output_error":
                     self.say(
                         "Система",
@@ -438,6 +570,10 @@ class Panel(dialogue_gui.Panel):
                         + " · "
                         + value["device"]["hostapi"]
                     )
+                elif stage == "stt_load_error":
+                    self.audio.stop()
+                    self.stt_state = "stopping"
+                    self.show_error("stt_model_unavailable")
                 elif stage == "mic_off":
                     self.stt_state = "off"
                 elif (
@@ -462,6 +598,7 @@ class Panel(dialogue_gui.Panel):
                     "mode_confirmed",
                     "target_confirmed",
                     "stance_confirmed",
+                    "toggle_confirmed",
                     "unverified",
                     "observation_timeout",
                     "observation_error",
@@ -487,14 +624,22 @@ class Panel(dialogue_gui.Panel):
                             "Окно наблюдения завершено; действие не проверено"
                         ),
                     }
+                    label = labels.get(
+                        stage,
+                        "Команда не отправлена"
+                        if stage == "not_sent"
+                        else "Результат команды неизвестен",
+                    )
+                    if stage == "toggle_confirmed":
+                        # Отмена режима подписана явно — это не отмена озвучки.
+                        label = (
+                            "Подтверждение отмены режима озвучено"
+                            if value.get("mode_effect") == "cancelled"
+                            else "Подтверждение режима озвучено"
+                        )
                     self.say(
                         "Команды",
-                        labels.get(
-                            stage,
-                            "Команда не отправлена"
-                            if stage == "not_sent"
-                            else "Результат команды неизвестен",
-                        )
+                        label
                         + " · "
                         + str(value.get("command", ""))
                         + " · "
@@ -514,6 +659,12 @@ class Panel(dialogue_gui.Panel):
                     super().handle(self.generation, "voice", value)
             elif kind == "stt_ready":
                 self.stt_state = "ready"
+                self.last_status = None
+                self.sync_audio()
+                self.write(
+                    "STT: готов к первой голосовой реплике; "
+                    "текстовый ввод не требуется."
+                )
             elif kind in {"warning", "stopped"}:
                 self.audio_ready = False
                 self.sound_test_pending = False
@@ -537,8 +688,9 @@ class Panel(dialogue_gui.Panel):
             self.sync_audio()
 
     def reconnect(self):
-        if self.audio.closed.is_set():
+        if self.audio.closed.is_set() or self.speech_state == "error":
             self.restart_audio = True
+            self.audio.shutdown(expected=True)
         self.audio.control({"type": "cancel"})
         self.binding = None
         super().reconnect()

@@ -183,36 +183,41 @@ def test_new_intentions_have_new_uuids(token, wire, health, record):
     )
 
 
-@pytest.mark.parametrize("failure", ["timeout", "disconnect", "capacity"])
-def test_retry_preserves_exact_body_uuid(token, wire, health, record, failure):
+@pytest.mark.parametrize("failure,expected_posts", [("capacity", 2), ("presend", 1)])
+def test_retry_preserves_exact_body_uuid(
+    token, wire, health, record, failure, expected_posts
+):
+    # S2.8: only 503 capacity errors and pre-send failures retry — ambiguous
+    # losses (timeout/disconnect) never re-POST a protected command.
     wire.add(health)
     wire.add(health)
     if failure == "capacity":
         wire.add({"error": {"code": "queue_full"}}, status=503)
     else:
-        wire.fail(TimeoutError() if failure == "timeout" else ConnectionResetError())
+        wire.fail(ConnectionRefusedError(), phase="connect")
     wire.add(health)
     wire.add(record, status=202)
     client = BridgeClient(token)
     request = client.new_follow()
     assert client.submit_follow(request) == record
     posts = wire.requests("POST")
-    assert len(posts) == 2 and posts[0].kwargs["body"] == posts[1].kwargs["body"]
-    assert (
-        json.loads(posts[0].kwargs["body"])["client_request_id"]
-        == request.client_request_id
-    )
+    assert len(posts) == expected_posts
+    body = json.loads(posts[-1].kwargs["body"])
+    assert body["client_request_id"] == request.client_request_id
+    if expected_posts == 2:
+        assert posts[0].kwargs["body"] == posts[1].kwargs["body"]
     assert client.submit_follow(request) == record  # Known acceptance: no more network.
-    assert len(wire.requests("POST")) == 2
+    assert len(wire.requests("POST")) == expected_posts
 
 
 def test_manual_retry_keeps_uuid_and_cache_isolation(token, wire, health, record):
+    # S2.8: one ambiguous attempt is enough (no automatic retry); a manual
+    # re-submit of the same request keeps the exact body UUID and the cache.
     client = BridgeClient(token)
     wire.add(health)
     request = client.new_follow()
-    for _ in range(2):
-        wire.add(health)
-        wire.fail(TimeoutError())
+    wire.add(health)
+    wire.fail(TimeoutError())
     with pytest.raises(RequestTimeout):
         client.submit_follow(request)
     wire.add(health)
@@ -239,14 +244,16 @@ def test_expired_retry_window_prevents_network(token, wire, health, monkeypatch)
     "change", [{"session_epoch": 4}, {"world_uid": "99"}, {"game_session": "none"}]
 )
 def test_session_change_blocks_retry(token, wire, health, change):
+    # Pre-send failure: the same-UUID retry runs, but a session change on the
+    # retry attempt raises session_changed before any POST is sent (S2.8).
     wire.add(health)
     wire.add(health)
-    wire.fail(TimeoutError())
+    wire.fail(ConnectionRefusedError(), phase="connect")
     wire.add(health | change)
     client = BridgeClient(token)
     with pytest.raises(MartinAIError) as caught:
         client.submit_follow(client.new_follow())
-    assert caught.value.code == "session_changed" and len(wire.requests("POST")) == 1
+    assert caught.value.code == "session_changed" and len(wire.requests("POST")) == 0
 
 
 def test_session_change_in_receipt_rejected(token, wire, health, record):
@@ -473,4 +480,281 @@ def test_known_receipt_is_never_reposted_after_history_expiry(
     with pytest.raises(CommandNotFound):
         client.get_command(record["command_id"])
     assert client.submit_follow(request) == record  # Historical receipt only.
+    assert len(wire.requests("POST")) == 1
+
+
+# MENU-VOICE-EXPANSION: seven work-mode toggles share the stance transport
+# contract; their receipts carry mode_before/mode_after/mode_effect facts.
+@pytest.mark.parametrize(
+    "command", ["follow_player", "gather_wood", "gather_stone", "repair_restock"]
+)
+def test_legacy_timeout_never_reposts(token, wire, health, command):
+    # S2.8: the four legacy commands joined _NO_TIMEOUT_RETRY — an ambiguous
+    # timeout must not re-POST (a repeat could cancel the mode it just set).
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command(command)
+    wire.add(health)
+    wire.fail(TimeoutError())
+    with pytest.raises(RequestTimeout):
+        client.submit_follow(request)
+    assert len(wire.requests("POST")) == 1
+
+
+TOGGLE_COMMANDS = [
+    "toggle_gather_ore",
+    "toggle_forage",
+    "toggle_smelt",
+    "toggle_hunt",
+    "toggle_farm",
+    "toggle_fish",
+    "toggle_cook",
+]
+
+
+@pytest.mark.parametrize("command", TOGGLE_COMMANDS)
+def test_toggle_command_accepted_by_contract(token, wire, health, record, command):
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command(command)
+    wire.add(health)
+    wire.add({**record, "command": command}, status=202)
+    receipt = client.submit_follow(request)
+    assert receipt["command"] == command and receipt["status"] == "queued"
+
+
+@pytest.mark.parametrize("command", TOGGLE_COMMANDS)
+def test_toggle_timeout_never_reposts(token, wire, health, command):
+    # Ambiguous timeout: exactly one POST — a repeat could flip the mode again.
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command(command)
+    wire.add(health)
+    wire.fail(TimeoutError())
+    with pytest.raises(RequestTimeout):
+        client.submit_follow(request)
+    assert len(wire.requests("POST")) == 1
+
+
+@pytest.mark.parametrize(
+    "before,after,effect",
+    [(0, 5, "activated"), (5, 0, "cancelled"), (3, 17, "activated")],
+)
+def test_toggle_receipt_carries_mode_facts(
+    token, wire, health, record, before, after, effect
+):
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command("toggle_forage")
+    wire.add(health)
+    wire.add({**record, "command": "toggle_forage"}, status=202)
+    client.submit_follow(request)
+    done = {
+        **record,
+        "command": "toggle_forage",
+        "status": "completed",
+        "invocation": "called",
+        "mode_before": before,
+        "mode_after": after,
+        "mode_effect": effect,
+        "observation": {"current": "mode_5", "highest": "mode_5", "reason": None},
+        "terminal": {"verdict": "not_confirmed", "reason": "mode_confirmed"},
+    }
+    wire.add(done)
+    got = client.get_command(record["command_id"])
+    assert (got["mode_before"], got["mode_after"], got["mode_effect"]) == (
+        before,
+        after,
+        effect,
+    )
+    assert got["execution_verified"] is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"mode_before": 0},
+        {"mode_after": 5},
+        {"mode_effect": "activated"},
+        {"mode_before": 0, "mode_after": 5},
+        {"mode_before": 0, "mode_effect": "activated"},
+        {"mode_after": 5, "mode_effect": "activated"},
+        {"mode_before": None, "mode_after": 5, "mode_effect": "activated"},
+        {"mode_before": 0, "mode_after": None, "mode_effect": "activated"},
+        {"mode_before": 0, "mode_after": 5, "mode_effect": None},
+        {"mode_before": "0", "mode_after": 5, "mode_effect": "activated"},
+        {"mode_before": 0, "mode_after": "5", "mode_effect": "activated"},
+        {"mode_before": True, "mode_after": 5, "mode_effect": "activated"},
+        {"mode_before": 0, "mode_after": 5, "mode_effect": "applied"},
+        # effect must describe the delivered pair: cancelled ⇔ mode_after == 0.
+        {"mode_before": 0, "mode_after": 5, "mode_effect": "cancelled"},
+        {"mode_before": 5, "mode_after": 0, "mode_effect": "activated"},
+    ],
+)
+def test_toggle_mode_facts_atomicity_rejected(token, wire, record, change):
+    done = {
+        **record,
+        "command": "toggle_forage",
+        "status": "completed",
+        "invocation": "called",
+        "observation": {"current": "mode_5", "highest": "mode_5", "reason": None},
+        "terminal": {"verdict": "not_confirmed", "reason": "mode_confirmed"},
+    }
+    wire.add(done | change)
+    with pytest.raises(ProtocolError):
+        BridgeClient(token).get_command(record["command_id"])
+
+
+def test_legacy_receipt_null_mode_facts_accepted(token, wire, record):
+    done = {
+        **record,
+        "status": "completed",
+        "invocation": "called",
+        "mode_before": None,
+        "mode_after": None,
+        "mode_effect": None,
+        "observation": {"current": "mode_1", "highest": "mode_1", "reason": None},
+        "terminal": {"verdict": "not_confirmed", "reason": "mode_confirmed"},
+    }
+    wire.add(done)
+    got = BridgeClient(token).get_command(record["command_id"])
+    assert got["mode_before"] is None and got["mode_after"] is None
+    assert got["mode_effect"] is None
+
+
+# Codex audit F1 + S2.8: ambiguous post-send loss must not re-POST any
+# protected command (stances, work toggles and the four legacy toggles).
+NO_TIMEOUT_RETRY_COMMANDS = [
+    *TOGGLE_COMMANDS,
+    "follow_player",
+    "gather_wood",
+    "gather_stone",
+    "repair_restock",
+]
+
+
+@pytest.mark.parametrize("command", NO_TIMEOUT_RETRY_COMMANDS)
+def test_ambiguous_disconnect_never_reposts(token, wire, health, command):
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command(command)
+    wire.add(health)
+    wire.fail(ConnectionResetError())
+    with pytest.raises(ServerUnavailable):
+        client.submit_follow(request)
+    assert len(wire.requests("POST")) == 1
+
+
+def test_toggle_pre_send_failure_still_retries(token, wire, health, record):
+    # connect() failure: nothing left the client — the same-UUID retry is safe.
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command("toggle_forage")
+    wire.add(health)
+    wire.fail(ConnectionRefusedError(), phase="connect")
+    wire.add(health)
+    wire.add({**record, "command": "toggle_forage"}, status=202)
+    assert client.submit_follow(request)["status"] == "queued"
+    failed = [c for c in wire.connections if c.connect.side_effect is not None]
+    assert len(failed) == 1  # ровно одна попытка упала до отправки
+    assert len(wire.requests("POST")) == 1  # успешная попытка вызвала request()
+    body = json.loads(wire.requests("POST")[0].kwargs["body"])
+    assert body["client_request_id"] == request.client_request_id
+
+
+# --- S28-2: legacy-toggle capability gate (fail closed, zero POSTs) ---
+
+
+def _health_without_contract(health):
+    old = dict(health)
+    old.pop("legacy_toggle_contract", None)
+    return old
+
+
+@pytest.mark.parametrize(
+    "command", ["follow_player", "gather_wood", "gather_stone", "repair_restock"]
+)
+def test_legacy_toggle_without_capability_refuses_zero_posts(
+    token, wire, health, command
+):
+    # Old 7f32453-style health: no contract -> refusal, zero POSTs.
+    # Two health reads: new_command + the submit_follow recheck before the POST.
+    wire.add(_health_without_contract(health))
+    wire.add(_health_without_contract(health))
+    client = BridgeClient(token)
+    with pytest.raises(MartinAIError) as caught:
+        client.command(command)
+    assert caught.value.code == "legacy_toggle_unsupported"
+    assert not wire.requests("POST")
+
+
+@pytest.mark.parametrize("bad", ["repeat_cancel_v2", "", 42, None])
+def test_legacy_toggle_malformed_capability_refuses_zero_posts(
+    token, wire, health, bad
+):
+    wire.add(health | {"legacy_toggle_contract": bad})
+    wire.add(health | {"legacy_toggle_contract": bad})
+    client = BridgeClient(token)
+    with pytest.raises(MartinAIError) as caught:
+        client.command("gather_wood")
+    assert caught.value.code == "legacy_toggle_unsupported"
+    assert not wire.requests("POST")
+
+
+def test_legacy_toggle_with_capability_posts(token, wire, health, record):
+    # Advertised support: normal dispatch.
+    wire.add(health)
+    wire.add(health)
+    wire.add({**record, "command": "gather_wood"}, status=202)
+    client = BridgeClient(token)
+    result = client.command("gather_wood")
+    assert result["status"] == "queued"
+    assert len(wire.requests("POST")) == 1
+
+
+def test_legacy_toggle_presend_retry_rechecks_capability(token, wire, health):
+    # Pre-send failure, then the retry's health lacks the contract -> no second POST.
+    wire.add(health)
+    client = BridgeClient(token)
+    request = client.new_command("gather_wood")
+    wire.add(health)
+    wire.fail(ConnectionRefusedError(), phase="connect")
+    wire.add(_health_without_contract(health))
+    with pytest.raises(MartinAIError) as caught:
+        client.submit_follow(request)
+    assert caught.value.code == "legacy_toggle_unsupported"
+    assert len(wire.requests("POST")) == 0
+
+
+def test_legacy_toggle_inconsistent_receipt_is_protocol_error(
+    token, wire, health, record
+):
+    # Advertised support, but the terminal receipt carries no mode facts — a
+    # legacy SET server behind a lying capability: protocol error, no success.
+    wire.add(health)
+    wire.add(health)
+    wire.add({**record, "command": "gather_wood"}, status=202)
+    client = BridgeClient(token)
+    client.command("gather_wood")
+    legacy_done = {
+        **record,
+        "command": "gather_wood",
+        "status": "completed",
+        "invocation": "called",
+        "observation": {"current": "mode_1", "highest": "mode_1", "reason": None},
+        "terminal": {"verdict": "not_confirmed", "reason": "mode_confirmed"},
+    }
+    wire.add(legacy_done)
+    with pytest.raises(ProtocolError):
+        client.get_command(record["command_id"])
+
+
+def test_stances_not_gated_by_legacy_toggle_contract(token, wire, health, record):
+    # An old server without the legacy contract still accepts the stance ids.
+    wire.add(_health_without_contract(health))
+    wire.add(_health_without_contract(health))
+    wire.add({**record, "command": "set_combat_mode_melee"}, status=202)
+    client = BridgeClient(token)
+    result = client.command("set_combat_mode_melee")
+    assert result["status"] == "queued"
     assert len(wire.requests("POST")) == 1

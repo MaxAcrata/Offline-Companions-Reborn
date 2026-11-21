@@ -10,7 +10,7 @@ from martin_integration.router import Router
 class LivePolicy:
     def __init__(self):
         self.lock = threading.RLock()
-        self.router = Router(dedupe_capacity=65536)
+        self.router = Router(dedupe_capacity=65536, allow_unaddressed_dialogue=True)
         self.generation = 0
         self.session = None
         self.commands = False
@@ -73,6 +73,12 @@ class LivePolicy:
                 )
             )
             text = result.text
+            if "/" in text:
+                return {
+                    "route": "rejected",
+                    "reason": "voice_control_denied",
+                    "intent": None,
+                }
             frame = {
                 "type": "utterance",
                 "version": 1,

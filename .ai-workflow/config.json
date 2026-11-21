@@ -1,7 +1,7 @@
 {
-  "task_id": "A13.2-PANEL",
+  "task_id": "A13-MENU-V3-INTEGRATION",
   "mode": "manual",
   "developer": "codex",
   "reviewer": null,
-  "note": "Reviewer not appointed. A12 review waiver is historical. No automatic agents/commit/merge/deploy."
+  "note": "Local commit explicitly requested by user after voice-switch acceptance. No push, agents or control-profile deployment."
 }

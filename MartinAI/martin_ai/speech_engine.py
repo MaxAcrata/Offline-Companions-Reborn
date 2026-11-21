@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from .chasm_memory_policy import HomeError, read_json
 from .chasm_memory_store import atomic_json
+from .speech_styles import PROFILES, synthesis_request
 
 MODES = {
     "piper": "Piper · локально",
@@ -38,14 +39,18 @@ def load(project):
     data = read_json(path) if path.exists() else {"schema_version": 1, "mode": "piper"}
     if (
         not isinstance(data, dict)
-        or set(data) != {"schema_version", "mode"}
+        or set(data)
+        not in ({"schema_version", "mode"}, {"schema_version", "mode", "profile"})
         or type(data["schema_version"]) is not int
         or data["schema_version"] != 1
         or not isinstance(data["mode"], str)
         or data["mode"] not in MODES
     ):
         raise HomeError("invalid_speech_engine_settings")
-    return data
+    profile = data.get("profile", "neutral")
+    if not isinstance(profile, str) or profile not in PROFILES:
+        raise HomeError("invalid_speech_profile")
+    return {**data, "profile": profile}
 
 
 def runtime_paths(project):
@@ -62,12 +67,19 @@ def available(project):
     return python.is_file() and model.is_file()
 
 
-def save(project, mode):
-    if mode not in MODES:
+def save(project, mode, profile="neutral"):
+    if (
+        not isinstance(mode, str)
+        or mode not in MODES
+        or not isinstance(profile, str)
+        or profile not in PROFILES
+    ):
         raise HomeError("invalid_speech_engine_settings")
     if mode in SILERO_SPEAKERS and not available(project):
         raise HomeError("silero_runtime_missing")
-    atomic_json(settings_path(project), {"schema_version": 1, "mode": mode})
+    atomic_json(
+        settings_path(project), {"schema_version": 1, "mode": mode, "profile": profile}
+    )
 
 
 def decode_audio(reply):
@@ -89,9 +101,12 @@ def decode_audio(reply):
 class SileroSynthesizer:
     """One persistent CPU-only child; no torch imports in the GUI/voice venv."""
 
-    def __init__(self, project, speaker="aidar"):
+    def __init__(self, project, speaker="aidar", profile="neutral"):
         if speaker not in SILERO_SPEAKERS.values():
             raise HomeError("silero_invalid_speaker")
+        if not isinstance(profile, str) or profile not in PROFILES:
+            raise HomeError("invalid_speech_profile")
+        self.profile = profile
         self.speaker = speaker
         self.python, self.model = runtime_paths(project)
         self.process = None
@@ -190,7 +205,8 @@ class SileroSynthesizer:
             if self.process is None or self.process.poll() is not None:
                 raise HomeError("silero_worker_failed")
             self.process.stdin.write(
-                json.dumps({"text": text}, ensure_ascii=True) + "\n"
+                json.dumps(synthesis_request(text, self.profile), ensure_ascii=True)
+                + "\n"
             )
             self.process.stdin.flush()
             return decode_audio(self._receive())

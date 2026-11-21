@@ -39,17 +39,20 @@ def run(model_path, expected, speaker="aidar"):
             return
         try:
             request = json.loads(line)
-            text = request["text"]
+            if not isinstance(request, dict) or len(request) != 1:
+                raise ValueError("invalid_request")
+            key = next(iter(request))
+            text = request[key]
             if (
-                set(request) != {"text"}
+                key not in {"text", "ssml_text"}
                 or not isinstance(text, str)
                 or not text.strip()
-                or len(text) > 4000
+                or len(text) > (4000 if key == "text" else 24000)
             ):
                 raise ValueError("invalid_text")
             with contextlib.redirect_stdout(sys.stderr), torch.inference_mode():
                 audio = model.apply_tts(
-                    text=text,
+                    **{key: text},
                     speaker=speaker,
                     sample_rate=48000,
                     put_accent=True,

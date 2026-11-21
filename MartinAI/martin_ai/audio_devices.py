@@ -62,9 +62,9 @@ def save(project, selected):
 
 
 def probe_outputs():
-    from .character_launcher import COMBAT_ROOT, verify_combat
+    from .character_launcher import selected_voice_project, verify_combat
 
-    verify_combat(PROJECT, COMBAT_ROOT)
+    verify_combat(PROJECT, selected_voice_project(PROJECT))
     result = subprocess.run(  # nosec B603
         [runtime_python(), str(PROJECT / "martin_ai/a13_device_probe.py"), "--outputs"],
         cwd=PROJECT,

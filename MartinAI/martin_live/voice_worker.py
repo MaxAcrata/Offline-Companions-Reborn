@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import logging
 import os
 import queue
 import sys
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
-COMBAT = Path("D:/Projects/Offline-Companions-Reborn/COMBAT-VOICE-01")
+COMBAT = Path(
+    os.environ.get(
+        "MARTIN_VOICE_RUNTIME",
+        "D:/Projects/Offline-Companions-Reborn/COMBAT-VOICE-01",
+    )
+)
 MAX_CONTROL = 32768
 
 
 def bootstrap():
+    if not COMBAT.is_absolute() or not COMBAT.is_dir():
+        raise ValueError("invalid_voice_runtime")
     manifest = json.loads(
         (PROJECT / "chasm/A7_COMBAT_COMPAT.json").read_text(encoding="utf-8")
     )
@@ -150,7 +159,9 @@ class Worker:
             synth = runtime._build_tts(self.cfg)
         elif mode in {"silero", "silero_xenia"}:
             synth = SileroSynthesizer(
-                PROJECT, speaker="aidar" if mode == "silero" else "xenia"
+                PROJECT,
+                speaker="aidar" if mode == "silero" else "xenia",
+                profile=config.get("tts_profile", "neutral"),
             )
         else:
             raise ValueError("invalid_tts")
@@ -333,6 +344,7 @@ class Worker:
                     if len(worker.utterances) >= 256:
                         worker.utterances.pop(next(iter(worker.utterances)))
                     worker.utterances[Path(payload["path"]).name] = worker.captured
+                    worker.emit("recorded", utterance=Path(payload["path"]).name)
                 original(name, payload)
 
             kwargs["on_event"] = event
@@ -394,7 +406,9 @@ class Worker:
             validate_wav,
             TranscriptionResult,
             profile,
-            lambda stage, *args, **fields: self.emit(stage, **fields),
+            lambda stage, *args, **fields: self.emit(
+                stage, request_id=self.mic_request_id, **fields
+            ),
             **kwargs,
         )
         try:
@@ -556,7 +570,14 @@ class Worker:
                 if not valid():
                     continue
                 self.emit("speech", value="synthesizing")
+                synthesis_started = time.perf_counter()
                 audio = self.backend.synthesize(text, "ru")
+                self.emit(
+                    "speech_metrics",
+                    synthesis_ms=round(
+                        (time.perf_counter() - synthesis_started) * 1000, 1
+                    ),
+                )
                 if valid():
                     from martin_voice.playback_arbiter import Job
 
@@ -579,6 +600,21 @@ class Worker:
                     self.emit("speech", value="canceled", reason="superseded")
             except Exception as error:
                 outcome = "error"
+                reason = str(error)
+                self.emit(
+                    "speech_error",
+                    reason=reason
+                    if reason
+                    in {
+                        "silero_worker_failed",
+                        "silero_timeout",
+                        "silero_invalid_audio",
+                        "silero_runtime_missing",
+                        "silero_model_changed",
+                        "output_device_changed",
+                    }
+                    else "speech_failed",
+                )
                 if getattr(error, "stage", None) in {"play-open", "play-write"}:
                     self.emit("output_error")
                 self.emit("speech", value="error")
@@ -617,6 +653,13 @@ def read_frame():
     return frame
 
 
+def warm_stt_imports():
+    """Keep first native STT DLL initialization on the owned process main thread."""
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("stt_import_requires_main_thread")
+    importlib.import_module("faster_whisper")
+
+
 def main():
     worker = None
     try:
@@ -633,6 +676,10 @@ def main():
                 )
             )
             return 0
+        # Match the verified native MartinVoice GUI startup path. This must run
+        # for every replacement audio owner, including a TTS engine/style change.
+        # We warm DLL imports only; model loading stays in the STT load thread.
+        warm_stt_imports()
         logging.basicConfig(level=logging.CRITICAL)
         worker = Worker(read_frame())
         while (frame := read_frame()) is not None:

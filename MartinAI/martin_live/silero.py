@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import queue
@@ -11,6 +12,14 @@ import subprocess  # nosec B404
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+
+_style_spec = importlib.util.spec_from_file_location(
+    "_a13_speech_styles",
+    Path(__file__).resolve().parents[1] / "martin_ai/speech_styles.py",
+)
+_styles = importlib.util.module_from_spec(_style_spec)
+_style_spec.loader.exec_module(_styles)
+PROFILES, synthesis_request = _styles.PROFILES, _styles.synthesis_request
 
 
 class HomeError(RuntimeError):
@@ -59,9 +68,12 @@ def decode_audio(reply):
 class SileroSynthesizer:
     """One persistent CPU-only child; no torch imports in the GUI/voice venv."""
 
-    def __init__(self, project, speaker="aidar"):
+    def __init__(self, project, speaker="aidar", profile="neutral"):
         if speaker not in SILERO_SPEAKERS.values():
             raise HomeError("silero_invalid_speaker")
+        if not isinstance(profile, str) or profile not in PROFILES:
+            raise HomeError("invalid_speech_profile")
+        self.profile = profile
         self.speaker = speaker
         self.python, self.model = runtime_paths(project)
         self.process = None
@@ -117,7 +129,8 @@ class SileroSynthesizer:
             OMP_NUM_THREADS="2",
             MKL_NUM_THREADS="2",
         )
-        worker = Path(__file__).with_name("silero_worker.py")
+        # One worker protocol for standalone and unified styles (text + SSML).
+        worker = Path(__file__).resolve().parents[1] / "martin_ai/silero_worker.py"
         self.process = subprocess.Popen(  # nosec B603
             [
                 str(self.python),
@@ -160,7 +173,8 @@ class SileroSynthesizer:
             if self.process is None or self.process.poll() is not None:
                 raise HomeError("silero_worker_failed")
             self.process.stdin.write(
-                json.dumps({"text": text}, ensure_ascii=True) + "\n"
+                json.dumps(synthesis_request(text, self.profile), ensure_ascii=True)
+                + "\n"
             )
             self.process.stdin.flush()
             return decode_audio(self._receive())

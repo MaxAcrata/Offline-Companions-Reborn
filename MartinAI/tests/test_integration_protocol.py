@@ -208,7 +208,7 @@ def test_results_never_echo_text_and_carry_no_receipt():
         reason="exact_catalog_match",
         generation=1,
         session=protocol.SessionIdentity(**SESSION),
-        catalog_version=1,
+        catalog_version=3,
     )
     serialized = protocol.to_json_line(result)
     assert "мартин" not in serialized
@@ -230,7 +230,7 @@ def test_serialization_is_deterministic():
         reason="unaddressed",
         generation=1,
         session=None,
-        catalog_version=1,
+        catalog_version=3,
     )
     assert protocol.to_json_line(result) == protocol.to_json_line(result)
 

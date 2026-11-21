@@ -1,0 +1,20 @@
+{
+  "test_profile": "C:\\Users\\Admin\\AppData\\Roaming\\r2modmanPlus-local\\Valheim\\profiles\\Martin-A13-Menu-Test",
+  "control_profile_unchanged": true,
+  "dlls": [
+    {
+      "name": "Companions",
+      "profile_path": "BepInEx/plugins/OfflineCompanionsReborn/Companions.dll",
+      "old_sha256": "9a7a596a44d0fce7356f8750a4b190341e6e69a4642e99343be010459bd808e8",
+      "test_sha256": "84d0a819eebe66326ba688332e2de2fb0c74325a7283079161091e388701c370",
+      "source_commit": "7f32453ff8b875789700e302ccd982aab8bc8653"
+    },
+    {
+      "name": "MartinBridge",
+      "profile_path": "BepInEx/plugins/MartinBridge/MartinBridge.dll",
+      "old_sha256": "11129f5cf2123a25c73e79cd4e45e5df4ed32a6ab32220a95d5a7d6306fe48c6",
+      "test_sha256": "9438bee7f034f5c01307d5cb01f336bcecfdb2a5865eb4b9e01242d37ed2ab34",
+      "source_commit": "7f32453ff8b875789700e302ccd982aab8bc8653"
+    }
+  ]
+}

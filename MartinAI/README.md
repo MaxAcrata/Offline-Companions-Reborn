@@ -25,8 +25,9 @@ Remove-Variable bridgeSecret
 .\.venv\Scripts\python.exe -m martin_ai state
 .\.venv\Scripts\python.exe -m martin_ai follow
 .\.venv\Scripts\python.exe -m martin_ai text "Мартин, за мной"
-.\.venv\Scripts\python.exe -m martin_ai text "Мартин, следуй за мной"
-.\.venv\Scripts\python.exe -m martin_ai text "Мартин, иди за мной" --no-wait
+.\.venv\Scripts\python.exe -m martin_ai text "Мартин, дерево"
+.\.venv\Scripts\python.exe -m martin_ai text "Мартин, камень"
+.\.venv\Scripts\python.exe -m martin_ai text "Мартин, ремонт" --no-wait
 
 # Другой порт / socket timeout; глобальные опции перед подкомандой.
 .\.venv\Scripts\python.exe -m martin_ai --port 8765 --timeout 2 follow --wait-seconds 15
@@ -81,13 +82,14 @@ Remove-Item Env:MARTINBRIDGE_TOKEN
 | Полная фраза | API-команда |
 | --- | --- |
 | Мартин, за мной | follow_player |
-| Мартин, следуй за мной | follow_player |
-| Мартин, иди за мной | follow_player |
+| Мартин, дерево | gather_wood |
+| Мартин, камень | gather_stone |
+| Мартин, ремонт | repair_restock |
 
 `martin_ai.text_commands.parse_text_command(phrase)` — чистая функция без I/O.
 Она применяет `casefold`, заменяет перечисленные знаки пунктуации пробелами,
 сворачивает пробельные последовательности через `str.split()` и сравнивает всю
-полученную строку с тремя фиксированными вариантами. Ввод не выводится в ошибках.
+полученную строку с четырьмя фиксированными фразами (по одной на команду). Ввод не выводится в ошибках.
 
 Поддерживаемая пунктуация: запятая, точка, точка с запятой, двоеточие,
 восклицательный/вопросительный знаки, многоточие `…`, дефис и тире `-–—`,

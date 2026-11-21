@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-21",
+  "scope": "main-thread native STT warmup for replacement audio owners",
+  "sha256": {
+    "MartinAI/martin_live/voice_worker.py": "00d013f0c0554a019e93e5938dbd1319bf4224d1d80a2eefb60986f6707fe146",
+    "MartinAI/tests/test_voice_change_stt_startup.py": "0022a463db3359b2c551eb09b22fa1a9d3b3a57acae4684eede9ae5f13dea5f5"
+  }
+}

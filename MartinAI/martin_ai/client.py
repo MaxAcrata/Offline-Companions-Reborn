@@ -27,7 +27,79 @@ RETRY_WINDOW_SECONDS = 10.0  # Conservative: strictly less than the server's 60s
 MAX_RESPONSE_BYTES = 1024 * 1024
 _COMMAND_ID = re.compile(r"[a-z0-9-]{1,128}")
 _TERMINAL = {"completed", "refused", "aborted"}
-_COMMANDS = {"follow_player", "gather_wood", "gather_stone", "repair_restock"}
+_COMMANDS = {
+    "follow_player",
+    "gather_wood",
+    "gather_stone",
+    "repair_restock",
+    "set_combat_mode_melee",
+    "set_combat_mode_balanced",
+    "set_combat_mode_ranged",
+    "toggle_gather_ore",
+    "toggle_forage",
+    "toggle_smelt",
+    "toggle_hunt",
+    "toggle_farm",
+    "toggle_fish",
+    "toggle_cook",
+}
+# Timeout policy identical to the COMBAT-base client (martin_ai.client):
+# stance and work-toggle commands never re-POST after an ambiguous timeout —
+# the outcome is unknown, and a repeated toggle could flip the mode again.
+# S2.8: the four legacy commands are toggles now and join the same set.
+_NO_TIMEOUT_RETRY = {
+    "set_combat_mode_melee",
+    "set_combat_mode_balanced",
+    "set_combat_mode_ranged",
+    "toggle_gather_ore",
+    "toggle_forage",
+    "toggle_smelt",
+    "toggle_hunt",
+    "toggle_farm",
+    "toggle_fish",
+    "toggle_cook",
+    "follow_player",
+    "gather_wood",
+    "gather_stone",
+    "repair_restock",
+}
+# S28-2: the four legacy ids are toggles now, but a pre-S2.8 Bridge accepts
+# them with SET semantics (repeat does not cancel) and never returns
+# invalid_command. The server must advertise this contract in health before
+# any POST of these ids; missing/malformed/unknown → fail closed, zero POSTs.
+_LEGACY_TOGGLE_COMMANDS = frozenset(
+    {"follow_player", "gather_wood", "gather_stone", "repair_restock"}
+)
+_LEGACY_TOGGLE_CONTRACT = "repeat_cancel_v1"
+# Work toggles (7 toggle_* + wood/stone/repair): a completed mode_confirmed
+# receipt must carry consistent mode facts — an all-null receipt is a legacy
+# SET server and a protocol/compatibility problem (S28-2).
+_WORK_TOGGLE_COMMANDS = frozenset(
+    {
+        "toggle_gather_ore",
+        "toggle_forage",
+        "toggle_smelt",
+        "toggle_hunt",
+        "toggle_farm",
+        "toggle_fish",
+        "toggle_cook",
+        "gather_wood",
+        "gather_stone",
+        "repair_restock",
+    }
+)
+
+
+def _require_legacy_toggle_support(health: JsonObject) -> None:
+    """Fail closed unless health advertises repeat-to-cancel for the legacy ids."""
+    if health.get("legacy_toggle_contract") != _LEGACY_TOGGLE_CONTRACT:
+        raise MartinAIError(
+            "legacy_toggle_unsupported",
+            "Loaded Bridge does not support repeat-to-cancel for this command; "
+            "a compatible test build is required.",
+        )
+
+
 _HTTP_CODES = {
     "queue_full",
     "history_full",
@@ -132,7 +204,12 @@ class BridgeClient:
         )
         started = time.monotonic()
         status = None
+        connected = False
         try:
+            # connect() first: a failure before any byte leaves is safely
+            # retryable even for toggles. Everything after may have been sent.
+            connection.connect()
+            connected = True
             connection.request(method, path, body=payload, headers=headers)
             response = connection.getresponse()
             status = response.status
@@ -178,7 +255,7 @@ class BridgeClient:
         except TimeoutError:
             raise RequestTimeout() from None
         except (OSError, http.client.HTTPException):
-            raise ServerUnavailable() from None
+            raise ServerUnavailable(ambiguous=connected) from None
         finally:
             connection.close()
             if self._on_http is not None:
@@ -242,6 +319,33 @@ class BridgeClient:
                 raise ProtocolError()
         elif terminal is not None:
             raise ProtocolError()
+        # Work-mode toggle facts (menu-voice-expansion): all three appear together
+        # or not at all; legacy/older bridges keep them absent.
+        mode_facts = (
+            result.get("mode_before"),
+            result.get("mode_after"),
+            result.get("mode_effect"),
+        )
+        if any(v is not None for v in mode_facts):
+            if not all(v is not None for v in mode_facts):
+                raise ProtocolError()
+            if type(mode_facts[0]) is not int or type(mode_facts[1]) is not int:
+                raise ProtocolError()
+            if mode_facts[2] not in ("activated", "cancelled"):
+                raise ProtocolError()
+            if (mode_facts[2] == "cancelled") != (mode_facts[1] == 0):
+                raise ProtocolError()
+        # S28-2: a server that advertises toggle semantics must carry facts on a
+        # completed mode_confirmed work-toggle receipt; an all-null receipt is a
+        # legacy SET server and a protocol/compatibility problem (no speech, no POST).
+        if (
+            result.get("command") in _WORK_TOGGLE_COMMANDS
+            and status == "completed"
+            and terminal is not None
+            and terminal.get("reason") == "mode_confirmed"
+            and not any(v is not None for v in mode_facts)
+        ):
+            raise ProtocolError()
         return result  # completed/not_confirmed is never proof of Follow execution.
 
     def get_command(self, command_id: str) -> JsonObject:
@@ -299,6 +403,10 @@ class BridgeClient:
                     )
                 if health["transport"] != "ready":
                     raise ServerUnavailable()
+                if request._command in _LEGACY_TOGGLE_COMMANDS:
+                    # S28-2: checked on every attempt, including the health recheck
+                    # before a retry — zero POSTs when the contract is absent.
+                    _require_legacy_toggle_support(health)
                 result = self._command(
                     self._request(
                         "POST",
@@ -318,8 +426,18 @@ class BridgeClient:
                 request._receipt = copy.deepcopy(result)
                 return result
             except (ServerUnavailable, RequestTimeout, HttpError) as error:
-                if attempt == 1 or (
-                    isinstance(error, HttpError) and error.http_status != 503
+                if (
+                    attempt == 1
+                    or (
+                        isinstance(error, RequestTimeout)
+                        and request._command in _NO_TIMEOUT_RETRY
+                    )
+                    or (
+                        isinstance(error, ServerUnavailable)
+                        and error.ambiguous
+                        and request._command in _NO_TIMEOUT_RETRY
+                    )
+                    or (isinstance(error, HttpError) and error.http_status != 503)
                 ):
                     raise
                 time.sleep(min(0.2, self._remaining(request)))

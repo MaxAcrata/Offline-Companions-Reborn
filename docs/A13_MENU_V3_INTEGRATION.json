@@ -1,0 +1,117 @@
+{
+  "date": "2026-11-21",
+  "base_delivery": "844234a628ed8e898835ac1e9768f0bbacdcaf91",
+  "incoming_delivery": "c0fdc035e44f35e907da5d1351e5317151d5f828",
+  "backend": "ca3828775d5a54761b8d351cf5533c2f42ce6970",
+  "method": "file-level three-way source integration; no commit or runtime deployment",
+  "preserved_sha256": {
+    "MartinAI/martin_ai/a13_device_probe.py": "ccb189a4d273e6845ab9a8a9cb3a20819923981d8c01191ab65c1817d91fd537",
+    "MartinAI/martin_ai/a13_preflight.py": "dfb1db658c075829a62a3fa8542f357caa79b083c87f3546ed726682a9b4eb35",
+    "MartinAI/martin_ai/audio_devices.py": "852bf144079d6fa97a2eb64c7f1de807b22c5ee1d82078cd41dee8ee8508312c",
+    "MartinAI/martin_ai/character_launcher.py": "8dadf9b13627247a197d095835997fb65101a4bae8acb15c46d7f4ac30f591ac",
+    "MartinAI/martin_ai/unified_process.py": "5db95b9a30838b43ad2fbe4d2e6abf2a0c221763b6740963acc3e9c5691ffc67",
+    "MartinAI/martin_ai/unified_gui.py": "ecde7f6442fc102f84f2aab401aee1ade43d33271cbb62b0aa9501f438275a06",
+    "MartinAI/martin_ai/ui_state.py": "1050c54a29503dbc98c67ed0ef28a4867d012adadf5d9069fe24f66d666a9dff",
+    "MartinAI/martin_live/voice_worker.py": "df4d0da7d4403dfd8318475469cedfda4feb223ca9678cdf6c5f1fb9d5fe1c37",
+    "MartinAI/martin_live/ru_quality.py": "c7ae9c5b8140e8371f21e1dbed5162c83e7173bc95f831c5a16f92a730ba64bf",
+    "MartinAI/martin_integration/router.py": "f4c750437e6b8e5cabdcdc7997ac6fc97863ae9d2949138875f76e53131ea30b",
+    "MartinAI/martin_live/live_policy.py": "c56c40bcc7954c72a3b6e36664dc0d902eecf89f46182abd9ff6d126a90a5aa9"
+  },
+  "files": [
+    {
+      "path": "MartinAI/README.md",
+      "merge": "incoming-only",
+      "sha256": "b8ad4a49a504efe02c6d09b58c1aa1bc3bf36e1552deb26252caa6df727fdd7d"
+    },
+    {
+      "path": "MartinAI/chasm/A7_COMBAT_COMPAT.json",
+      "merge": "incoming-only",
+      "sha256": "5d540ac8135ae6018739c72399c2c6537f64edbd4dbe3b7918bffc1682ec83c2"
+    },
+    {
+      "path": "MartinAI/martin_ai/client.py",
+      "merge": "incoming-only",
+      "sha256": "68922e87ea509a9fe956b67d2125b30de469f60c7f68728562c7edafde8f8842"
+    },
+    {
+      "path": "MartinAI/martin_ai/panel_status.py",
+      "merge": "three-way",
+      "sha256": "ebddc6e3b1b9b0f49d8371933ea25ea6129791d63b891ea75f95a1ca54cf9dab"
+    },
+    {
+      "path": "MartinAI/martin_ai/text_commands.py",
+      "merge": "incoming-only",
+      "sha256": "aca29d0813f14f120841ef215c3b02581edef0f928b60ec9919dd30c8edfd94e"
+    },
+    {
+      "path": "MartinAI/martin_integration/catalog.py",
+      "merge": "incoming-only",
+      "sha256": "7dff11c4fe76e3853359c7b226865956c845e6e7ad49b982df27babe6b169e8a"
+    },
+    {
+      "path": "MartinAI/tests/conftest.py",
+      "merge": "incoming-only",
+      "sha256": "0544deea69b42e0c26b940a5b900a51e219def2262d490817d77521376c4ed69"
+    },
+    {
+      "path": "MartinAI/tests/test_client.py",
+      "merge": "incoming-only",
+      "sha256": "41a71383602789af7e09c96a8b543444554ecba3e24954a622e32212b29e0641"
+    },
+    {
+      "path": "MartinAI/tests/test_integration_catalog.py",
+      "merge": "incoming-only",
+      "sha256": "d32675489c81b34c0b4b16969fed58b357a7b9564771dc9ff0b681768ebd2a2b"
+    },
+    {
+      "path": "MartinAI/tests/test_integration_contract.py",
+      "merge": "incoming-only",
+      "sha256": "c4efcc847c53d0e7649d30060a490992a4f682dbd002c4f0da7a00ccc2e05f22"
+    },
+    {
+      "path": "MartinAI/tests/test_integration_protocol.py",
+      "merge": "incoming-only",
+      "sha256": "75f0a2a7f87e76d48e219a80246b7aec5bb5eb88b12d6c5fa6380ab5c35a729a"
+    },
+    {
+      "path": "MartinAI/tests/test_loopback.py",
+      "merge": "incoming-only",
+      "sha256": "e0920700975a6060aca0ef25a302042f5c65188b8eb51667f55e7b269e2a2a06"
+    },
+    {
+      "path": "MartinAI/tests/test_panel_a132.py",
+      "merge": "three-way",
+      "sha256": "4d268570f72f4c4dce2271979a689b58c5c2caae83fd1bf7708623719b349af8"
+    },
+    {
+      "path": "MartinAI/tests/test_text_commands.py",
+      "merge": "incoming-only",
+      "sha256": "0460efc579b555739a9f111fe5d8f10171e043f748673b73c6d672397fb1cbee"
+    },
+    {
+      "path": "docs/MENU_VOICE_EXPANSION_CODEX_AUDIT_CYCLE3.md",
+      "merge": "new-incoming",
+      "sha256": "8c1c1869d80450f65e3956af525e7f902d423d2dd51cf07f90265e5c8f76d70a"
+    },
+    {
+      "path": "docs/MENU_VOICE_EXPANSION_CODEX_AUDIT_CYCLE4.md",
+      "merge": "new-incoming",
+      "sha256": "be4a281e4c2f7ea0b967eaa258a61dfcb4bb640d18c8b494210ad470f3c2949c"
+    },
+    {
+      "path": "docs/MENU_VOICE_EXPANSION_HANDOFF.md",
+      "merge": "incoming-only",
+      "sha256": "6a6bab7e2d961176d8925e48897212da3c0d6534e4cf940dc795afedbef1fe18"
+    },
+    {
+      "path": "docs/MIMO_TASK_S28_AUDIT_FIXES_EN.md",
+      "merge": "new-incoming",
+      "sha256": "58bf86c46e5b804976af755bd5c3586bacb6fdecf7f9de4ad4204e078b53aa39"
+    },
+    {
+      "path": "docs/compose/spec/menu-voice-expansion.md",
+      "merge": "incoming-only",
+      "sha256": "9f0388800023d6dc4a221050c9b2004a6476353eec279b9fc22e92ad02bda36b"
+    }
+  ]
+}
