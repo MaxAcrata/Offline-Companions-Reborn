@@ -179,6 +179,10 @@ class SileroSynthesizer:
             self.process.stdin.flush()
             return decode_audio(self._receive())
 
+    def warmup(self):
+        """Prime lazy inference before readiness; discard PCM, never play it."""
+        self.synthesize("Проверка задержки. Я готов продолжать разговор.", "ru")
+
     def close(self):
         process = self.process
         if process is None:

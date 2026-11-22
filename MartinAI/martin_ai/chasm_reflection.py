@@ -220,15 +220,16 @@ class MemoryDialogue(PersistentDialogue):
 
     def _ask(self, text):
         # Preserve a verified pre-request snapshot before the engine can mutate it.
-        state = self.load()
+        state = self._timed("snapshot_registry_read", self.load)
         if state["status"] != "ready":
             raise HomeError("previous_outcome_unknown_choose_new_conversation")
-        self.safe()
-        self.current()
-        self.verify_scene(state)
-        self.checkpoint.capture()
+        self._timed("snapshot_safety", self.safe)
+        self._timed("snapshot_context", self.current)
+        self._timed("snapshot_scene", self.verify_scene, state)
+        self._timed("checkpoint_before", self.checkpoint.capture)
         answer = super()._ask(text)
-        self.checkpoint.capture()  # Back up the confirmed turn before showing it.
+        # Back up the confirmed turn before showing it.
+        self._timed("checkpoint_after", self.checkpoint.capture)
         return answer
 
     def current(self):

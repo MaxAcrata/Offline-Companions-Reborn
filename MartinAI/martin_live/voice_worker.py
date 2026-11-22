@@ -96,6 +96,9 @@ class Backend:
             if not self.ready:
                 try:
                     self.synth.load()
+                    warmup = getattr(self.synth, "warmup", None)
+                    if warmup is not None:
+                        warmup()
                 except Exception:
                     self.failed = True
                     raise

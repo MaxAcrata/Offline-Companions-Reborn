@@ -12,6 +12,7 @@ from . import character_humor, factual_queries
 from .chasm_dialogue_transport import BASE, CHAT, presence
 from .chasm_memory_policy import HomeError, Identity, read_json
 from .chasm_memory_store import MemoryHomes, atomic_json
+from .turn_timing import StageTimer
 
 
 class PersistentDialogue:
@@ -201,12 +202,13 @@ class PersistentDialogue:
         if not self._turn_lock.acquire(blocking=False):
             raise HomeError("turn_in_progress")
         started = time.perf_counter()
+        self._stage_timer = StageTimer(started)
         self.last_generation_ms = None
         self.last_answer_source = "model"
         try:
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
                 raise HomeError("invalid_input")
-            intent = factual_queries.classify(text)
+            intent = self._timed("routing", factual_queries.classify, text)
             if intent is not None:
                 self.last_answer_source = "bridge"
                 return self._factual_answer(intent)
@@ -217,34 +219,39 @@ class PersistentDialogue:
                 "total_ms": round((time.perf_counter() - started) * 1000, 1),
                 "generation_ms": self.last_generation_ms,
             }
+            self.last_stage_metrics = self._stage_timer.finish(self.last_answer_source)
             self._turn_lock.release()
+
+    def _timed(self, stage, action, *args):
+        timer = getattr(self, "_stage_timer", None)
+        return action(*args) if timer is None else timer.call(stage, action, *args)
 
     def _factual_answer(self, intent):
         # No pending turn, checkpoint, journal or confirmed-fact write. Unknown
         # outcomes of previous model requests still require explicit resolution.
-        data = self.load()
+        data = self._timed("registry_read", self.load)
         if data["status"] != "ready":
             raise HomeError("previous_outcome_unknown_choose_new_conversation")
-        self.safe()
-        self.verify_scene(data)
+        self._timed("pre_safety", self.safe)
+        self._timed("pre_scene", self.verify_scene, data)
         # Bypass MemoryDialogue.current's historical-context reads: live data
         # alone is authoritative here, never facts/journal/model output.
-        stamp, _ = PersistentDialogue.current(self)
+        stamp, _ = self._timed("pre_context", PersistentDialogue.current, self)
         if stamp[1] != data["epoch"]:
             raise HomeError("new_epoch_choose_continue_or_new_conversation")
-        if PersistentDialogue.current(self)[0] != stamp:
+        if self._timed("post_context", PersistentDialogue.current, self)[0] != stamp:
             raise HomeError("session_changed_reply_discarded")
         return factual_queries.render(intent, self.verified_details[1])
 
     def _ask(self, text: str):
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
             raise HomeError("invalid_input")
-        data = self.load()
+        data = self._timed("registry_read", self.load)
         if data["status"] != "ready":
             raise HomeError("previous_outcome_unknown_choose_new_conversation")
-        self.safe()
-        self.verify_scene(data)
-        stamp, context = self.current()
+        self._timed("pre_safety", self.safe)
+        self._timed("pre_scene", self.verify_scene, data)
+        stamp, context = self._timed("pre_context", self.current)
         if data["epoch"] != stamp[1]:
             raise HomeError("new_epoch_choose_continue_or_new_conversation")
         humor_mode = character_humor.load(self.homes.project)["mode"]
@@ -261,9 +268,11 @@ class PersistentDialogue:
             ),
         )
         data.update(status="pending", turn_id=uuid.uuid4().hex)
-        atomic_json(self.path, data)
+        self._timed("pending_write", atomic_json, self.path, data)
         generation_started = time.perf_counter()
-        result = self.chasm.request(
+        result = self._timed(
+            "generation",
+            self.chasm.request,
             "POST",
             BASE + "/" + data["chat_id"] + "/generate",
             {
@@ -280,9 +289,9 @@ class PersistentDialogue:
             (time.perf_counter() - generation_started) * 1000, 1
         )
         # Failure leaves pending, including interrupted/ambiguous or discarded answers.
-        self.safe()
-        self.verify_scene(data)
-        if self.current()[0] != stamp:
+        self._timed("post_safety", self.safe)
+        self._timed("post_scene", self.verify_scene, data)
+        if self._timed("post_context", self.current)[0] != stamp:
             raise HomeError("session_changed_reply_discarded")
         speaker, message = result.get("speaker"), result.get("message")
         if (
@@ -296,5 +305,5 @@ class PersistentDialogue:
         ):
             raise HomeError("invalid_reply_outcome_unknown")
         data["status"] = "ready"
-        atomic_json(self.path, data)
+        self._timed("reply_write", atomic_json, self.path, data)
         return message["content"]

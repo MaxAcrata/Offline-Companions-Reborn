@@ -20,3 +20,6 @@ chasm-test-*.txt
 
 # Shared approved Silero runtime/model assets (no user memory)
 .silero/
+
+# Local performance samples: never commit audio-derived run data
+.a14-latency/

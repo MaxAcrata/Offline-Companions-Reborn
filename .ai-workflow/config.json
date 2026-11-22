@@ -1,7 +1,7 @@
 {
-  "task_id": "A13-MENU-V3-INTEGRATION",
+  "task_id": "A14.4-LATENCY",
   "mode": "manual",
   "developer": "codex",
   "reviewer": null,
-  "note": "Local commit explicitly requested by user after voice-switch acceptance. No push, agents or control-profile deployment."
+  "note": "No automatic reviewer/agents, commit, push or deployment."
 }

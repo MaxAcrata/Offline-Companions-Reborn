@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .chasm_facts import reject_known_secrets
 from .chasm_memory_policy import HomeError
+from .turn_timing import valid_stage_metrics
 from .ui_state import valid_choice
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,8 @@ def accept_memory_event(event) -> bool:
         "error",
     }:
         return isinstance(value, str)
+    if kind == "turn_stage_metrics":
+        return valid_stage_metrics(value)
     if kind == "turn_metrics":
         return (
             isinstance(value, dict)

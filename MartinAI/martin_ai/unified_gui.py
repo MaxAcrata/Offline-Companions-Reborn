@@ -458,6 +458,9 @@ class Panel(dialogue_gui.Panel):
         is_memory = (
             source == "memory" or isinstance(source, tuple) and source[0] == "memory"
         )
+        if is_memory and kind == "turn_stage_metrics":
+            self.write("Стадии диалога, мс: " + str(value))
+            return
         if is_memory and kind == "turn_metrics":
             if isinstance(value, dict):
                 self.write(

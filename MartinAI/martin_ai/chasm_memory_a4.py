@@ -259,6 +259,9 @@ def main(
                                 metrics = getattr(dialogue, "last_turn_metrics", None)
                                 if isinstance(metrics, dict):
                                     events("turn_metrics", metrics)
+                                stages = getattr(dialogue, "last_stage_metrics", None)
+                                if isinstance(stages, dict):
+                                    events("turn_stage_metrics", stages)
                             print(
                                 f"Мартин> {answer}"
                                 f"\n[{time.monotonic() - started:.1f} s]"

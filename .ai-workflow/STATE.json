@@ -1,35 +1,31 @@
 {
-  "task_id": "A13-MENU-V3-INTEGRATION",
+  "task_id": "A14.4-LATENCY",
   "mode": "manual",
   "developer": "codex",
   "reviewer": null,
   "stage": "awaiting_user",
   "review_cycle": 0,
   "max_review_cycles": 3,
-  "branch": "codex/a13-menu-integration-prep",
-  "project_root": "D:\\Projects\\Ai-character-A13-integration",
-  "base_commit": "c7406a2a5009c218353565ab0093a902d68ffd11",
-  "scope": "Integrated A13/v3 with factual/natural dialogue, humor/styles, stable device/runtime selection, STT cache/error handling and audio-owner native import warmup",
-  "source_overlay_manifest": "docs/A13_MENU_INTEGRATION_BASELINE.json",
-  "runtime_probes": "User PASS: first voice dialogue; all 11 non-stance toggles with distinct activation/cancellation speech; defense during story interruption with no replay/audio loss; first ON after xenia/aidar switches now works. Final OFF/close process audit after latest fix not performed.",
-  "candidate_review": "Codex cycle 5 READY: app c0fdc03 / backend ca38287",
-  "handoff_reference": "docs/A13_V3_ACCEPTANCE.md",
-  "automated_checks": {
-    "pytest_passed": 1415,
-    "pytest_failed": 0,
-    "pytest_seconds": 59.85,
-    "execution_location": "isolated source-only snapshot",
-    "targeted_startup_tests": 25,
-    "ruff": "PASS",
-    "format": "PASS (101 files)",
-    "bandit": "PASS"
+  "branch": "codex/a14-latency-baseline",
+  "project_root": "D:\\Projects\\Ai-character-A14-latency",
+  "base_commit": "8ecabeef565c134dd5e365dbc64a8f8974658ec7",
+  "scope": "A14.4: add numeric per-stage timings for the unexplained dialogue overhead; preserve freshness/security checks and accepted A13",
+  "authorization": "Local processing of existing WAV and approved models; no microphone, playback, game commands, cloud batch, installs, commit or deployment",
+  "runtime_probes": "Detailed timing events verified live: 3 local + 1 OpenAI samples; final GUI/STT/TTS/backend exit verified. safety internal outlier and full PTT-to-sound unresolved",
+  "handoff": ".ai-workflow/HANDOFF.md",
+  "source_bundle_sha256": "faf672d4cea0f40de8f99beca03c108860b333f7e7b52cffc235197c12f4317f",
+  "live_authorization": "User requested live test, confirmed game/devices ready and requested OpenAI comparison; three manual cloud questions; no automated cloud batch",
+  "automated_checks": "1441 pytest passed in 58.96s; Ruff check/format (101 files), Bandit and diff check pass",
+  "user_acceptance": {
+    "date": "2026-11-22",
+    "accepted": true,
+    "scope": "Delivered A14.4 measurements, warmup and numeric diagnostics with documented limitations",
+    "remaining_followups": [
+      "safe() substage outlier attribution",
+      "full PTT-release to first sound measurement"
+    ],
+    "commit_authorized": true
   },
-  "note": "User accepted voice-switch probe and explicitly requested local commit on 2026-11-21. Preserve pending manual scenarios; no independent integrated-source signoff claimed. No push requested.",
-  "live_runtime_root": "D:/Projects/Ai-character-A13-runtime-v3",
-  "live_test_profile": "Martin-A13-Menu-V3-Test",
-  "user_authorization": "2026-11-21: Делаем живой запуск; user confirmed panels and Valheim closed. No commit/push/merge requested.",
-  "live_gui_launcher_pid": 33936,
-  "live_gui_runtime_pid": 2540,
-  "stt_root_cause": "Isolated runtime omitted existing faster-whisper small cache; local_files_only load failed. Existing approved cache linked; no download.",
-  "commit_authorization": "Все ок. Коммит"
+  "next_task_spec": "docs/A15_DANGER_AWARENESS_MIMO_TASK_EN.md",
+  "commit_authorization": "2026-11-22: explicit user request «Сделай коммит А 14.4»; local commit only, no push/merge/deploy"
 }
