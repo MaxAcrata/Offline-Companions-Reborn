@@ -17,6 +17,8 @@ from pathlib import Path
 from .chasm_facts import reject_known_secrets
 from .chasm_memory_policy import HomeError, bound, read_json
 from .chasm_memory_store import atomic_json
+from .persona_speech import spoken_for_display
+from .ui_state import ERRORS as SAFE_ERROR_CODES
 
 VOICE = "ru_RU-irina-medium"
 MODEL_HASHES = {
@@ -27,6 +29,16 @@ MODEL_HASHES = {
         "c2ec28bb38e2b59e93b959b3e40348c1afebbd272f30fed5d41205d08e98a9d7"
     ),
 }
+
+
+def safe_error_label(error):
+    """Allowlisted diagnostic code only; never exception bodies or credentials."""
+    stage = getattr(error, "stage", "")
+    if stage in {"play-open", "play-write", "tts-load", "tts-synth"}:
+        return stage
+    if isinstance(error, HomeError) and str(error) in SAFE_ERROR_CODES:
+        return str(error)
+    return "unknown"
 
 
 def speech_text(text):
@@ -148,8 +160,10 @@ class DialogueSpeech:
         save_enabled=None,
         report=print,
         events=None,
+        dialogue=None,
     ):
         self.events = events
+        self.dialogue = dialogue
         self.factory, self.guard, self.key_down = factory, guard, key_down
         self.enabled, self.save_enabled, self.report = enabled, save_enabled, report
         self._condition = threading.Condition()
@@ -208,7 +222,10 @@ class DialogueSpeech:
             if self.events is not None:
                 self.events("speech_enabled", "off")
                 self.events("error", "speech_unavailable")
-            self.report(f"A9: подготовка голоса [{type(error).__name__}].")
+            self.report(
+                "A9: подготовка голоса "
+                f"[{type(error).__name__}/{safe_error_label(error)}]."
+            )
             return False
 
     def command(self, text):
@@ -236,9 +253,12 @@ class DialogueSpeech:
     def speak(self, answer):
         if not self.enabled or self._closed.is_set():
             return
-        try:
-            text = speech_text(answer)
-        except HomeError:
+        # One shared speech owner: the prepared spoken form of this turn's
+        # outcome, or an explicit skip (never legacy display cleanup).
+        text = spoken_for_display(
+            answer, getattr(self.dialogue, "last_speech_result", None)
+        )
+        if text is None:
             self.report("A8: ответ не озвучен; текст доступен в консоли.")
             return
         self.cancel()
@@ -313,13 +333,8 @@ class DialogueSpeech:
                 self.notify("error")
                 if self.events is not None:
                     self.events("error", "speech_failed")
-                stage = getattr(error, "stage", "")
-                stage = (
-                    stage
-                    if stage in {"play-open", "play-write", "tts-load", "tts-synth"}
-                    else "unknown"
-                )
-                self.report(f"A9: звук [{type(error).__name__}/{stage}].")
+                code = safe_error_label(error)
+                self.report(f"A9: звук [{type(error).__name__}/{code}].")
                 self.report(
                     "A8: ошибка озвучивания; текст и память сохранены, повтора нет."
                 )
@@ -378,6 +393,7 @@ def for_dialogue(project: Path, combat: Path, dialogue, *, events=None):
         enabled=settings["enabled"],
         save_enabled=save,
         events=events,
+        dialogue=dialogue,
     )
     if events is not None and settings["enabled"]:
         speaker.prepare_for_ui()

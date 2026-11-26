@@ -204,7 +204,10 @@ def test_proxy_uses_verified_binding_and_never_creates_a_player(tmp_path, monkey
 def test_gui_memory_factory_enables_only_remote_speech():
     panel = unified_gui.Panel.__new__(unified_gui.Panel)
     memory = panel.process_factory("memory", Mock())
-    assert memory.environment == {"MARTIN_A12_REMOTE_SPEECH": "1"}
+    assert memory.environment == {
+        "MARTIN_A12_REMOTE_SPEECH": "1",
+        "MARTIN_PERSONA_PROFILE": "persona",
+    }
 
 
 def test_text_turn_never_uses_command_submit(monkeypatch):

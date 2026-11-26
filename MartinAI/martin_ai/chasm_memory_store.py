@@ -66,7 +66,8 @@ def atomic_json(path: Path, data: dict) -> None:
             temporary.unlink()
 
 
-def card_bytes(source: Path) -> bytes:
+def _embedded_card(source: Path) -> tuple[bytes, dict]:
+    """Return (png_bytes, embedded card data) for a Martin card PNG."""
     try:
         if source.stat().st_size > 4 * 1024 * 1024:
             raise ValueError
@@ -88,10 +89,19 @@ def card_bytes(source: Path) -> bytes:
                     "chasm"
                 ):
                     raise ValueError
-                return raw
+                return raw, data
         raise ValueError
     except (OSError, ValueError, TypeError, AttributeError):
         raise HomeError("unsupported_card") from None
+
+
+def card_bytes(source: Path) -> bytes:
+    return _embedded_card(source)[0]
+
+
+def card_character_version(source: Path) -> str:
+    """Return the embedded character card version of a Martin card PNG."""
+    return _embedded_card(source)[1].get("character_version", "")
 
 
 class MemoryHomes:
@@ -181,7 +191,9 @@ class MemoryHomes:
             atomic_json(destination, registry)
             return destination
 
-    def initialize(self, identity: Identity, card: Path | None = None) -> dict:
+    def initialize(
+        self, identity: Identity, card: Path | None = None, profile: str = PROFILE
+    ) -> dict:
         self._safe_base()
         self.base.mkdir(exist_ok=True)
         locks = self.base / ".locks"
@@ -192,8 +204,8 @@ class MemoryHomes:
                 return self._validate(target, identity)
             # Partial preparations remain isolated; never replace an existing home.
             staging = bound(self.base / (".preparing-" + uuid.uuid4().hex), self.base)
-            prepare(staging)
-            old_profile = bound(staging / "profiles" / PROFILE, staging)
+            prepare(staging, profile=profile)
+            old_profile = bound(staging / "profiles" / profile, staging)
             profile = bound(staging / "profiles" / identity.profile_id, staging)
             old_profile.rename(profile)
             profile_data = read_json(profile / "profile.json")

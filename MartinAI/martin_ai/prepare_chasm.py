@@ -10,6 +10,10 @@ from pathlib import Path
 
 from .chasm_text import CHASM_SHA, PROFILE
 
+# Explicit allowlist of profiles that prepare() may use.  The default is the
+# accepted read-only profile; the persona-v1 candidate is opt-in only.
+ALLOWED_PROFILES = frozenset({PROFILE, "valheim-martin-persona-v1"})
+
 
 def chunk(kind: bytes, data: bytes) -> bytes:
     return (
@@ -20,13 +24,15 @@ def chunk(kind: bytes, data: bytes) -> bytes:
     )
 
 
-def prepare(root: Path, max_tokens: int = 384) -> None:
+def prepare(root: Path, max_tokens: int = 384, profile: str = PROFILE) -> None:
     if type(max_tokens) is not int or not 16 <= max_tokens <= 1024:
         raise ValueError("max_tokens must be 16..1024")
+    if profile not in ALLOWED_PROFILES:
+        raise ValueError(f"profile {profile!r} not in allowlist")
     # Never reuse a directory: old schedules, memory or profiles may be unsafe.
     root.mkdir(parents=True, exist_ok=False)
-    source = Path(__file__).resolve().parents[1] / "chasm" / "profiles" / PROFILE
-    target = root / "profiles" / PROFILE
+    source = Path(__file__).resolve().parents[1] / "chasm" / "profiles" / profile
+    target = root / "profiles" / profile
     for directory in (
         "characters",
         "worlds",
@@ -56,7 +62,7 @@ def prepare(root: Path, max_tokens: int = 384) -> None:
     )
     (target / "characters" / "Martin.png").write_bytes(png)
     settings = {
-        "profile": PROFILE,
+        "profile": profile,
         "llm": {
             "provider": "local",
             "orchestrator_enabled": False,
@@ -77,11 +83,11 @@ def prepare(root: Path, max_tokens: int = 384) -> None:
     )
     files = (
         "chasm.settings.json",
-        f"profiles/{PROFILE}/profile.json",
-        f"profiles/{PROFILE}/characters/Martin.png",
+        f"profiles/{profile}/profile.json",
+        f"profiles/{profile}/characters/Martin.png",
     )
     manifest = {
-        "profile": PROFILE,
+        "profile": profile,
         "chasm_sha": CHASM_SHA,
         "sha256": {
             name: hashlib.sha256((root / name).read_bytes()).hexdigest()
@@ -97,8 +103,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime_dir", type=Path)
     parser.add_argument("--max-tokens", type=int, default=384)
+    parser.add_argument("--profile", default=PROFILE, choices=sorted(ALLOWED_PROFILES))
     args = parser.parse_args()
-    prepare(args.runtime_dir.resolve(), args.max_tokens)
+    prepare(args.runtime_dir.resolve(), args.max_tokens, args.profile)
     print(args.runtime_dir.resolve())
 
 

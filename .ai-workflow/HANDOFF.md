@@ -1,67 +1,39 @@
-# A14.4 — offline baseline and Silero first-answer warmup
+# A14 + Persona integration implementation — 2026-11-25
 
-Developer: Codex. No reviewer assigned; no self-approval. Branch codex/a14-latency-baseline.
-Base 8ecabeef; uncommitted source bundle SHA256 `faf672d4cea0f40de8f99beca03c108860b333f7e7b52cffc235197c12f4317f`.
-Canonical evidence: docs/A14_LATENCY_BASELINE_RU.md.
+Developer: Codex, task-scoped explicit integration request. Independent review not performed on this new implementation. MiMo is the assigned potential reviewer; no agent was dispatched automatically.
 
-1428 pytest passed (59.45 s); Ruff check/format and Bandit PASS.
-20 WAV STT trials, 20 warm TTS trials, 20 GET health/state trials;
-20 alternating fresh-process Silero startup pairs completed with no errors.
-First synthesis after readiness median 1072.745 -> 122.083 ms.
-Preparation median 2188.319 -> 3306.300 ms; combined preparation+first inference
-median 3258.839 -> 3427.746 ms. This shifts cold work to readiness, not a total startup win.
+## Source identity and scope
 
-Changed source files: MartinAI/martin_live/silero.py, MartinAI/martin_live/voice_worker.py, MartinAI/martin_ai/a14_benchmark.py, MartinAI/martin_ai/latency_stats.py, MartinAI/tests/test_a14_latency.py.
-Statistics reject invalid/non-finite values; error messages and recognized text are not exported.
-Raw numeric samples/corpus hashes remain ignored in MartinAI/.a14-latency.
-No mic capture, playback, model/cloud questions, game POST, installs, commit or deployment.
-Accepted A13/runtime/profile/user state preserved.
+New worktree D:/Projects/Ai-character-A14-Persona, branch codex/a14-persona-integration, base/HEAD 2e01acbe728284dd9e2d2fd75655d5be293e0053. No integration commit created. Started from accepted A14 and copied only the 37 manifest-verified cycle-8 Persona source/test/resource/doc files. No private home, candidate conversation, token, binary or model was copied from Persona. Original A14 and original Persona source remain unchanged.
 
-Full PTT-to-sound, LLM, recording/finalization/queues, output readiness/cancel/OFF
-are NOT VERIFIED live. Do not mark all A14.4 complete or claim general conversation speedup.
-Optional live-test question is pending; no dependent actions were taken.
+## Changes
 
-## Live follow-up 2026-11-22
+- persona_profile.py: strict versioned nonsecret selection, atomic persistence, stable child arguments. New unified GUI defaults to Persona; direct character_launcher CLI without --candidate retains its prior A14-card behavior.
+- Unified GUI: explicit two-card selector, confirmation, idle/OFF restrictions, existing reconnect sequence. Selection is frozen into each new memory child environment; it does not start an extra audio/STT worker.
+- dialogue_memory.py threads the selected profile into the existing --candidate factory. Candidate home/card/version/hash validation remains mandatory.
+- Separate permanent homes for the Persona and A14 cards; no migration or scene reset. Returning to an existing home uses existing epoch/quarantine choices.
+- _style_context gates new Persona examples/scene style on the actual embedded card version. A14-card mode retains its original example format. Shared safety and meaning-preserving output guards remain active; this is not a binary rollback switch.
+- Required-context overflow guard retained before either style branch. This remains character approximation, not closure of R6.
+- Finite R12 incident aliases added, including the exact typo and correctly spelled health-level question; verified snapshot responses bypass the model. Original Persona branch remains independently frozen and its R12 status was not rewritten.
+- Default voice dependency now points at the already approved detached Ai-character-A13-runtime-v3 (@ca3828775d5a54761b8d351cf5533c2f42ce6970), not the mismatching COMBAT-VOICE-01. Compatibility pins unchanged.
+- Start-A14-Persona.bat uses the existing verified Python GUI runtime and relative worktree PYTHONPATH.
+- Git ignores added for this checkout's local memory/scenario/model state. No runtime homes or settings are staged.
 
-User completed local/OpenAI manual voice/sound probes and OFF/close.
-No owned GUI/STT/TTS/Chasm/llama processes remained. Valheim/Git Map left running.
-See docs/A14_LIVE_ACCEPTANCE_RU.md for exact samples and limitations.
-This supersedes the earlier pending-live remarks, not the missing full-chain timing.
-Production source unchanged; source bundle identity and previous tests still apply.
-No commit, independent approval, merge or deployment.
+Local-only setup: separate nonsecret copies of microphone/output/TTS/humour settings; fresh local LLM preference. Existing approved shared Silero CPU environment linked via a new worktree-local junction; content hash matched. No pip/download/model replacement, Windows audio default changes or secret migration.
 
-## Stage timing follow-up
+## Validation actually run
 
-Current uncommitted source bundle supersedes the previous warmup-only bundle.
-Added turn_timing.py and test_turn_timing.py; instrumented chasm_dialogue,
-chasm_reflection, chasm_memory_a4, voice_dialogue and unified_gui.
-Existing turn_metrics wire shape unchanged; separate bounded turn_stage_metrics.
-No change to call ordering, pending/ready writes, freshness checks or game commands.
-1441 tests passed in 58.96 s; Ruff check/format 101 files, Bandit and diff check PASS.
-Tests use deterministic clocks to attribute 100 ms to each checkpoint with no
-nested double count, validate model/factual paths and malformed numeric events.
-No live probe has yet exercised the new timing events. Prior accepted voice/sound
-checks cover the earlier warmup build; do not claim they prove these new source changes.
-No new optimization, external request, commit, merge, deployment or independent review.
+- Full final feature regression: 1740 passed in 63.28s. Initial implementation failures (4 then 2 then a test-helper issue) were corrected and rerun; no failing test was silently excluded.
+- Subsequent final presentation/default dependency changes: 112 focused tests passed in 2.62s (integration/launcher/A13 panel); no broader behavior changes after the green full suite.
+- Ruff check: passed, full martin_ai/tests. Ruff format --check: passed, 108 files. Bandit: passed, full martin_ai.
+- New integration module has 29 cases: selection persistence, malformed settings, frozen child mode, blocked/cancelled/confirmed profile changes, save failure, independent fact stores, legacy/Persona style isolation, four snapshot-only health aliases, actual hidden Tk GUI build in isolated subprocess without workers.
+- Selected COMBAT compatibility: PASS. Silero runtime present and pinned model SHA-256 matched. No model loading/synthesis/recording/playback during those checks.
+- Gameplay source/catalog/Bridge/native DLL paths unchanged. No real Bridge request, generation, microphone, playback, API call or live game action was used during implementation tests; loopback network tests use synthetic local servers only.
 
-## Detailed timing live follow-up
+## Remaining acceptance and rollback
 
-New timing events exercised in GUI: 3 local and 1 OpenAI manual sample.
-Final OFF/close verified: no owned runtime/worker remained; Valheim preserved.
-Supersedes prior pending-live remarks for these timing events, not for full-chain timing.
-Observed a 661.9 ms snapshot_safety outlier; no root cause assigned inside safe().
-Numeric evidence and small-sample limitations: docs/A14_LIVE_ACCEPTANCE_RU.md.
-Source unchanged since 1441-test run; no further optimization or commit.
+R6 full rendered pinned-tokenizer admission remains open. Large live generation evaluation, audible speech, actual ON/OFF/reconnect and gameplay regression acceptance have not been performed on this integration. No READY verdict or self-approval is claimed.
 
-## User acceptance and next assignment
+Fresh integration homes do not contain previous personal history. Original A14 runtime and memory are preserved. Normal shutdown then D:/Projects/Ai-character-A14-latency/Start-A13.bat is the rollback. GUI A14-card mode is a separate home in the new checkout, not reuse of the original private home.
 
-2026-11-22: user explicitly accepted delivered A14.4 with known limitations retained.
-No commit/merge/deploy requested. Prepared English MiMo task:
-docs/A15_DANGER_AWARENESS_MIMO_TASK_EN.md. Not dispatched and not implemented.
-The accepted A14 source is still an uncommitted overlay; the next task must preserve
-it explicitly instead of starting from bare HEAD 8ecabeef. Active developer/reviewer
-roles for the A14 checkout are not reassigned by creating this document.
-
-2026-11-22: user explicitly authorized the local A14.4 commit. Source bundle
-verified unchanged from the 1441-test run. A15 task document excluded from this commit.
-No push, merge or deployment authorized.
+No merge into accepted A14, commit, push or deployment. See A14_PERSONA_INTEGRATION_RU.md for the user's launch and acceptance checklist. Existing external Persona test kit still targets its pinned source checkout; do not misattribute its results to this integration.

@@ -26,3 +26,9 @@ packages/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local Martin persona/integration state: never commit memory, credentials or models.
+/MartinAI/.chasm-memory-a7/
+/MartinAI/.chasm-memory-a7-candidate/
+/MartinAI/.chasm-persona-scenarios/
+/MartinAI/.silero/

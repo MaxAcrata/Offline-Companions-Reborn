@@ -1,31 +1,32 @@
 {
-  "task_id": "A14.4-LATENCY",
+  "task_id": "MARTIN-PERSONA-A14-INTEGRATION",
   "mode": "manual",
-  "developer": "codex",
-  "reviewer": null,
-  "stage": "awaiting_user",
+  "developer": "Codex",
+  "reviewer": "MiMo",
+  "stage": "awaiting_review",
   "review_cycle": 0,
   "max_review_cycles": 3,
-  "branch": "codex/a14-latency-baseline",
-  "project_root": "D:\\Projects\\Ai-character-A14-latency",
-  "base_commit": "8ecabeef565c134dd5e365dbc64a8f8974658ec7",
-  "scope": "A14.4: add numeric per-stage timings for the unexplained dialogue overhead; preserve freshness/security checks and accepted A13",
-  "authorization": "Local processing of existing WAV and approved models; no microphone, playback, game commands, cloud batch, installs, commit or deployment",
-  "runtime_probes": "Detailed timing events verified live: 3 local + 1 OpenAI samples; final GUI/STT/TTS/backend exit verified. safety internal outlier and full PTT-to-sound unresolved",
+  "branch": "codex/a14-persona-integration",
+  "base_commit": "2e01acbe728284dd9e2d2fd75655d5be293e0053",
+  "project_root": "D:\\Projects\\Ai-character-A14-Persona",
+  "scope": "Integrate reviewed Persona overlay into isolated A14 worktree; explicit GUI profile selection with separate homes and safe child lifecycle. No game/Bridge changes, no memory migration, no commit/push/deploy.",
+  "open_findings": [
+    "R6 full rendered tokenizer admission pending",
+    "Independent integration review not performed",
+    "Live GUI/audio/game acceptance pending"
+  ],
+  "source_snapshot": "D:/Projects/AI-Audits/PERSONA_CODEX_CYCLE8_SNAPSHOT.json",
   "handoff": ".ai-workflow/HANDOFF.md",
-  "source_bundle_sha256": "faf672d4cea0f40de8f99beca03c108860b333f7e7b52cffc235197c12f4317f",
-  "live_authorization": "User requested live test, confirmed game/devices ready and requested OpenAI comparison; three manual cloud questions; no automated cloud batch",
-  "automated_checks": "1441 pytest passed in 58.96s; Ruff check/format (101 files), Bandit and diff check pass",
-  "user_acceptance": {
-    "date": "2026-11-22",
-    "accepted": true,
-    "scope": "Delivered A14.4 measurements, warmup and numeric diagnostics with documented limitations",
-    "remaining_followups": [
-      "safe() substage outlier attribution",
-      "full PTT-release to first sound measurement"
-    ],
-    "commit_authorized": true
+  "implementation_report": "docs/persona/A14_PERSONA_INTEGRATION_RESULT_EN.md",
+  "validation": {
+    "pytest": "1740 passed in 63.28s",
+    "final_focused": "112 passed in 2.62s",
+    "ruff": "passed",
+    "format": "108 files passed",
+    "bandit": "passed",
+    "live": "not performed"
   },
-  "next_task_spec": "docs/A15_DANGER_AWARENESS_MIMO_TASK_EN.md",
-  "commit_authorization": "2026-11-22: explicit user request «Сделай коммит А 14.4»; local commit only, no push/merge/deploy"
+  "resolved_in_this_branch": [
+    "R12 exact health aliases, 4 deterministic snapshot tests"
+  ]
 }

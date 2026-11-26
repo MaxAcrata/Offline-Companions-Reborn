@@ -2,7 +2,8 @@
 
 from .character_launcher import state_root
 from .chasm_memory_store import atomic_json
-from .dialogue_speech import speech_settings, speech_text
+from .dialogue_speech import speech_settings
+from .persona_speech import spoken_for_display
 
 
 class RemoteSpeech:
@@ -52,10 +53,16 @@ class RemoteSpeech:
             self.session["companion_id"],
         )
         stamp, _ = self.dialogue.bridge.current()
-        if stamp == expected:
-            self.events(
-                "speech_request", {"text": speech_text(answer), "session": self.session}
-            )
+        if stamp != expected:
+            return
+        # One shared speech owner: the prepared spoken form of this turn's
+        # outcome, or an explicit skip (never legacy display cleanup).
+        text = spoken_for_display(
+            answer, getattr(self.dialogue, "last_speech_result", None)
+        )
+        if text is None:
+            return
+        self.events("speech_request", {"text": text, "session": self.session})
 
 
 def for_dialogue(project, combat, dialogue, *, events=None):

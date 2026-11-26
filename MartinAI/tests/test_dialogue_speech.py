@@ -172,6 +172,38 @@ def test_backend_errors_are_redacted_and_text_channel_remains_available():
     assert factory.call_count == 1
 
 
+def test_home_error_reports_allowlisted_code_instead_of_unknown():
+    reports = []
+    factory = Mock(side_effect=HomeError("combat_version_changed"))
+    with speech.DialogueSpeech(factory, report=reports.append) as speaker:
+        speaker.speak("Ответ сохранён текстом")
+        wait_for(lambda: bool(reports))
+    joined = " ".join(reports)
+    assert "HomeError/combat_version_changed" in joined
+    assert "HomeError/unknown" not in joined
+
+
+def test_unlisted_error_code_stays_unknown_without_exception_body():
+    reports = []
+    factory = Mock(side_effect=HomeError("not_an_allowlisted_code"))
+    with speech.DialogueSpeech(factory, report=reports.append) as speaker:
+        speaker.speak("Ответ сохранён текстом")
+        wait_for(lambda: bool(reports))
+    joined = " ".join(reports)
+    assert "not_an_allowlisted_code" not in joined
+    assert "HomeError/unknown" in joined
+
+
+def test_prepare_for_ui_reports_allowlisted_code():
+    reports = []
+    factory = Mock(side_effect=HomeError("speech_model_missing_or_changed"))
+    with speech.DialogueSpeech(factory, report=reports.append) as speaker:
+        assert not speaker.prepare_for_ui()
+    joined = " ".join(reports)
+    assert "HomeError/speech_model_missing_or_changed" in joined
+    assert "HomeError/unknown" not in joined
+
+
 def test_speech_controls_persist_without_changing_dialogue_files(tmp_path):
     path = tmp_path / "speech-settings.json"
     data = speech.speech_settings(path)

@@ -150,6 +150,23 @@ def test_pending_not_reset_without_explicit_new_choice(existing):
     ]
 
 
+def test_quarantined_scene_prompt_distinguishes_and_offers_archive(existing):
+    homes, identity, bridge, d = existing
+    state = d.load()
+    state["status"] = "quarantined"
+    atomic_json(d.path, state)
+    prompts = []
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return "1"
+
+    assert launch.session_options(homes, identity, bridge, 7342, ask=ask) == [
+        "--new-conversation"
+    ]
+    assert prompts and prompts[0].startswith("Ответ отклонён.")
+
+
 def test_unknown_schema_not_reset(existing):
     homes, identity, bridge, d = existing
     state = read_json(d.path)
@@ -282,3 +299,88 @@ def test_root_bat_uses_module_without_token_or_downloads():
         and "pip install" not in text
         and "http" not in text
     )
+
+
+def test_candidate_home_uses_versioned_card_and_isolated_base(project):
+    from martin_ai.chasm_memory_store import card_character_version
+
+    ident = Identity("world", "npc")
+    accepted = launch.PermanentHomes(project)
+    accepted.initialize(ident)
+    accepted_registry = (
+        accepted.base / ident.namespace / "adapter/registry.json"
+    ).read_bytes()
+
+    candidate = launch.CandidateHomes(project)
+    registry = candidate.initialize(ident)
+    home = candidate.base / ident.namespace
+    png = home / "profiles" / ident.profile_id / "characters/Martin.png"
+    # Candidate card identity: the launched home consumes version 2.0-persona-v1.
+    assert card_character_version(png) == "2.0-persona-v1"
+    assert (
+        registry["card_initial_sha256"] == hashlib.sha256(png.read_bytes()).hexdigest()
+    )
+    assert registry["namespace"] == ident.namespace
+    # Isolated from the accepted home, which stays intact.
+    assert candidate.base != accepted.base
+    assert candidate.base == project / (launch.STATE_NAME + "-candidate")
+    assert (
+        accepted.base / ident.namespace / "adapter/registry.json"
+    ).read_bytes() == accepted_registry
+
+
+def test_default_home_keeps_accepted_card_version(project):
+    from martin_ai.chasm_memory_store import card_character_version
+
+    ident = Identity("world", "npc")
+    homes = launch.PermanentHomes(project)
+    homes.initialize(ident)
+    png = (
+        homes.base
+        / ident.namespace
+        / "profiles"
+        / ident.profile_id
+        / "characters/Martin.png"
+    )
+    assert card_character_version(png) == "1"
+
+
+def test_candidate_verification_rejects_default_card(project):
+    ident = Identity("world", "npc")
+    homes = launch.PermanentHomes(project)
+    homes.initialize(ident)
+    registry = homes.inspect(ident)
+    with pytest.raises(HomeError, match="candidate_identity_mismatch"):
+        launch.verify_candidate_identity(ident, registry, homes.base / ident.namespace)
+
+
+def test_candidate_verification_rejects_tampered_card_hash(project):
+    ident = Identity("world", "npc")
+    homes = launch.CandidateHomes(project)
+    homes.initialize(ident)
+    path = homes.base / ident.namespace / "adapter/registry.json"
+    registry = read_json(path)
+    registry["card_initial_sha256"] = "0" * 64
+    atomic_json(path, registry)
+    with pytest.raises(HomeError, match="candidate_identity_mismatch"):
+        homes.initialize(ident)
+
+
+def test_main_uses_candidate_factory_when_selected(project, combat, monkeypatch):
+    settings = launch.load_settings(project)
+    settings["voice_project"] = str(combat)
+    settings["start_voice"] = False
+    atomic_json(project / launch.STATE_NAME / "launcher-settings.json", settings)
+    monkeypatch.setattr(launch, "PROJECT", project)
+    monkeypatch.setattr(launch, "bridge_credentials", lambda _: (TOKEN, 8765))
+    monkeypatch.setenv("APPDATA", str(project))
+    bridge = Mock()
+    bridge.current.return_value = (("world", 1, "npc"), "context")
+    monkeypatch.setattr(launch, "LocalJSON", lambda *a: bridge)
+
+    def run(options, *, homes_factory, on_ready, speech_factory):
+        assert homes_factory is launch.CandidateHomes
+        return 0
+
+    monkeypatch.setattr(launch.chasm_memory_a4, "main", run)
+    assert launch.main(["--candidate", "--memory-only"]) == 0

@@ -123,7 +123,10 @@ def test_changed_setting_is_read_on_next_turn_no_extra_generation(session):
     d.ask("Расскажи шутку")
     generated = [c for c in d.chasm.calls if c[1].endswith("/generate")]
     assert len(generated) == 2
+    # The shared session fixture uses the A14 card: retain its original example
+    # format. Persona selector isolation is checked in test_persona_a14_integration.
     assert "player_example" in generated[-1][2]["extraContext"]
+    assert "martin_example" in generated[-1][2]["extraContext"]
     assert "CURRENT_SNAPSHOT" in generated[-1][2]["extraContext"]
     # Normal dialogue still writes its usual transcript, no new fact store.
     assert not any("facts" in name for name in set(files(d.home)) - set(before))

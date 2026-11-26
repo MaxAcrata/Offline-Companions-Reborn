@@ -46,6 +46,10 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 class Panel:
     panel_subtitle = "A9 · постоянная память A8 · только диалог, без игровых действий"
+    initial_memory_notice = (
+        "Загружается прежняя постоянная память. Голосовые "
+        "вопросы принимаются после ON и готовности STT."
+    )
     panel_footer = (
         "PTT: удерживайте левый CTRL и говорите «Мартин, …». "
         "Вывод — системный звук Windows."
@@ -397,10 +401,7 @@ class Panel:
         ).pack(anchor="w", pady=(6, 0))
         self.say(
             "Система",
-            (
-                "Загружается прежняя постоянная память. Голосовые "
-                "вопросы принимаются после ON и готовности STT."
-            ),
+            self.initial_memory_notice,
         )
 
     @staticmethod

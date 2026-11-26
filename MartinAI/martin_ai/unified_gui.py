@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 import uuid
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from . import (
     audio_devices,
@@ -13,18 +13,24 @@ from . import (
     dialogue_gui,
     factual_queries,
     panel_status,
+    persona_profile,
     speech_engine,
     speech_styles,
 )
 from .character_launcher import bridge_credentials
-from .chasm_memory_policy import read_json
+from .chasm_memory_policy import HomeError, read_json
 from .unified_process import UnifiedProcess
 from .voice_dialogue import LocalProcess
 
 
 class Panel(dialogue_gui.Panel):
     panel_subtitle = (
-        "A13 · профиль Ai-character-A13 · память и голосовые игровые команды"
+        "A14 + Persona · раздельные профили памяти · голосовые игровые команды"
+    )
+    initial_memory_notice = (
+        "Загружается память выбранной карточки. Профили разделены; "
+        "история из A14 и прежнего Persona автоматически не переносится. "
+        "Голосовые вопросы доступны после ON и готовности STT."
     )
     panel_footer = (
         "PTT: левый CTRL · без имени — разговор; «Мартин» + точная команда — действие. "
@@ -32,6 +38,7 @@ class Panel(dialogue_gui.Panel):
     )
 
     def __init__(self, root):
+        self.persona_mode = persona_profile.load(dialogue_gui.PROJECT)["mode"]
         self.humor_mode = character_humor.load(dialogue_gui.PROJECT)["mode"]
         self.tts_profile = speech_engine.load(dialogue_gui.PROJECT).get(
             "profile", "neutral"
@@ -57,11 +64,63 @@ class Panel(dialogue_gui.Panel):
     def process_factory(self, kind, emit):
         if kind == "memory":
             return LocalProcess(
-                kind, emit, environment={"MARTIN_A12_REMOTE_SPEECH": "1"}
+                kind,
+                emit,
+                environment={
+                    "MARTIN_A12_REMOTE_SPEECH": "1",
+                    persona_profile.ENVIRONMENT_KEY: getattr(
+                        self, "persona_mode", "persona"
+                    ),
+                },
             )
         if self.audio is None:
             self.audio = self.create_audio(None)
         return self.audio
+
+    def persona_idle(self):
+        return (
+            self.engine_idle()
+            and not self.sound_test_pending
+            and self.mode in {"dialogue", "error"}
+            and self.speech_state not in {"loading", "synthesizing", "speaking"}
+        )
+
+    def apply_persona(self):
+        if not self.persona_idle():
+            return False
+        index = self.persona_combo.current()
+        if not 0 <= index < len(persona_profile.MODES):
+            return False
+        mode = list(persona_profile.MODES)[index]
+        if mode == self.persona_mode:
+            return False
+        if not messagebox.askyesno(
+            "Профиль Martin",
+            "Переключить карточку и отдельную память? История текущего профиля "
+            "сохранится; перенос истории и повтор прошлого вопроса не выполняются.",
+            parent=self.root,
+        ):
+            self.persona_combo.current(
+                list(persona_profile.MODES).index(self.persona_mode)
+            )
+            return False
+        try:
+            persona_profile.save(dialogue_gui.PROJECT, mode)
+        except (HomeError, OSError):
+            self.persona_combo.current(
+                list(persona_profile.MODES).index(self.persona_mode)
+            )
+            self.show_error("invalid_persona_profile_settings")
+            return False
+        self.persona_mode = mode
+        self.say(
+            "Система",
+            "Выбран профиль: "
+            + persona_profile.MODES[mode]
+            + ". Память переподключается без переноса истории.",
+        )
+        self.reconnect()
+        return True
 
     def create_audio(self, token):
         self.sound_test_pending = False
@@ -74,7 +133,29 @@ class Panel(dialogue_gui.Panel):
 
     def build(self):
         super().build()
-        self.root.title("Martin — A13 · ввод и вывод звука")
+        self.root.title("Martin — A14 + Persona · диалог и команды")
+        profile_row = ttk.Frame(self.tts_combo.master.master)
+        profile_row.pack(fill="x", before=self.tts_combo.master, pady=(0, 6))
+        ttk.Label(profile_row, text="Карточка персонажа:").pack(
+            side="left", padx=(0, 6)
+        )
+        self.persona_combo = ttk.Combobox(
+            profile_row,
+            state="readonly",
+            width=31,
+            values=list(persona_profile.MODES.values()),
+        )
+        self.persona_combo.current(list(persona_profile.MODES).index(self.persona_mode))
+        self.persona_combo.pack(side="left")
+        self.persona_apply = ttk.Button(
+            profile_row,
+            text="Применить профиль",
+            command=self.apply_persona,
+        )
+        self.persona_apply.pack(side="left", padx=6)
+        ttk.Label(profile_row, text="Раздельная память · тестовая версия").pack(
+            side="left"
+        )
         self.build_output_controls()
         ttk.Label(self.tts_combo.master, text="Стиль Silero:").pack(
             side="left", padx=(10, 4)
@@ -260,6 +341,12 @@ class Panel(dialogue_gui.Panel):
 
     def render(self):
         super().render()
+        if hasattr(self, "persona_combo"):
+            profile_idle = self.persona_idle()
+            self.persona_combo.configure(
+                state="readonly" if profile_idle else "disabled"
+            )
+            self.persona_apply.configure(state="normal" if profile_idle else "disabled")
         if self.stage.get() == "Думаю":
             self.stage.set("Жду ответ")
         idle = (

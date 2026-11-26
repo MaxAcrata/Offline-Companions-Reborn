@@ -47,11 +47,22 @@ def exact_value(value: str) -> str:
     return value
 
 
-def reject_known_secrets(text: str):
+def contains_known_secret(text: str) -> bool:
+    """True when text contains a configured known secret value (exact match).
+
+    Reuses the configured-value policy: nonempty MARTINBRIDGE_TOKEN,
+    OPENAI_API_KEY and ANTHROPIC_API_KEY values.
+    """
     for name in ("MARTINBRIDGE_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         secret = os.environ.get(name, "")
         if secret and secret in text:
-            raise HomeError("known_secret_not_allowed_in_facts")
+            return True
+    return False
+
+
+def reject_known_secrets(text: str):
+    if contains_known_secret(text):
+        raise HomeError("known_secret_not_allowed_in_facts")
 
 
 def utc(value):

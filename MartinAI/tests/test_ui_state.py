@@ -62,6 +62,7 @@ def test_unknown_or_untrusted_error_bodies_are_never_displayed_or_persisted(code
     [
         ("Новая сессия. 1 — продолжить, 2 — новая беседа", "epoch"),
         ("Ответ не подтверждён. 1 — новая беседа с архивом", "pending"),
+        ("Ответ отклонён. 1 — новая беседа с архивом", "pending"),
         ("Рефлексия не подтверждена. 1 — проверить", "reflection"),
     ],
 )
@@ -71,6 +72,16 @@ def test_choice_uses_explicit_labels_and_preserves_backend_values(prompt, topic)
     assert ui_state.valid_choice(choice)
     assert all(not option["label"].isdigit() for option in choice["options"])
     assert any(option["confirm"] for option in choice["options"])
+
+
+def test_rejected_scene_error_and_choice_explain_recovery():
+    code = "recovery_required_new_conversation"
+    assert ui_state.safe_code(code) == code
+    message = ui_state.error_message(code)
+    assert "новую беседу" in message and "не продолжается" in message
+    choice = ui_state.choice_for("Ответ отклонён. 1 — новая беседа с архивом")
+    assert "не продолжается" in choice["message"]
+    assert ui_state.valid_choice(choice)
 
 
 def test_malformed_choice_cannot_trigger_action_or_crash_reader():

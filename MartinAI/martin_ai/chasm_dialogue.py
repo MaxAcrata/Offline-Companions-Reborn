@@ -8,10 +8,11 @@ import threading
 import time
 import uuid
 
-from . import character_humor, factual_queries
+from . import character_humor, factual_queries, persona_context, persona_examples
 from .chasm_dialogue_transport import BASE, CHAT, presence
 from .chasm_memory_policy import HomeError, Identity, read_json
-from .chasm_memory_store import MemoryHomes, atomic_json
+from .chasm_memory_store import MemoryHomes, atomic_json, card_character_version
+from .persona_speech import Decision, RejectedTurnTracker, process_reply
 from .turn_timing import StageTimer
 
 
@@ -28,6 +29,9 @@ class PersistentDialogue:
         # reuse it so publishing never adds HTTP reads of its own.
         self.verified_details = None
         self._humor_turn = 0
+        self._rejected_tracker = RejectedTurnTracker()
+        self._recent_example_ids: list[str] = []
+        self.last_speech_result = None
 
     def validate_home(self):
         self.homes.inspect(self.identity)
@@ -64,7 +68,7 @@ class PersistentDialogue:
             or not CHAT.fullmatch(data["chat_id"])
             or not data["chat_id"].startswith("a3-" + self.identity.namespace + "-")
             or type(data["epoch"]) is not int
-            or data["status"] not in {"creating", "ready", "pending"}
+            or data["status"] not in {"creating", "ready", "pending", "quarantined"}
             or not isinstance(data["turn_id"], str)
             or (data["turn_id"] and not self._uuid(data["turn_id"]))
         ):
@@ -167,6 +171,8 @@ class PersistentDialogue:
         previous = self.load() if self.path.exists() else None
         if previous is not None and not new_conversation:
             self.verify_scene(previous)
+            if previous["status"] == "quarantined":
+                raise HomeError("recovery_required_new_conversation")
             if previous["status"] != "ready":
                 raise HomeError("previous_outcome_unknown_choose_new_conversation")
             if previous["epoch"] != stamp[1]:
@@ -197,6 +203,10 @@ class PersistentDialogue:
             raise HomeError("session_changed")
         data["status"] = "ready"
         atomic_json(self.path, data)
+        # Reset state for new conversation (R1+R7): clear rejection fence
+        # and example history for the clean scene.
+        self._rejected_tracker.clear()
+        self._recent_example_ids = []
 
     def ask(self, text: str):
         if not self._turn_lock.acquire(blocking=False):
@@ -205,6 +215,8 @@ class PersistentDialogue:
         self._stage_timer = StageTimer(started)
         self.last_generation_ms = None
         self.last_answer_source = "model"
+        # Turn-bound speech outcome: never expose a previous turn's result.
+        self.last_speech_result = None
         try:
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
                 raise HomeError("invalid_input")
@@ -230,6 +242,8 @@ class PersistentDialogue:
         # No pending turn, checkpoint, journal or confirmed-fact write. Unknown
         # outcomes of previous model requests still require explicit resolution.
         data = self._timed("registry_read", self.load)
+        if data["status"] == "quarantined":
+            raise HomeError("recovery_required_new_conversation")
         if data["status"] != "ready":
             raise HomeError("previous_outcome_unknown_choose_new_conversation")
         self._timed("pre_safety", self.safe)
@@ -243,10 +257,92 @@ class PersistentDialogue:
             raise HomeError("session_changed_reply_discarded")
         return factual_queries.render(intent, self.verified_details[1])
 
+    def _style_context(self, text, facts, humor_mode, context):
+        if not persona_context.style_blocks_fit(context, ""):
+            raise HomeError("context_budget_overflow")
+        png = (
+            self.home / "profiles" / self.identity.profile_id / "characters/Martin.png"
+        )
+        if card_character_version(png) != "2.0-persona-v1":
+            # Selecting the A14 card must not silently add persona examples.
+            return character_humor.append_context(
+                context,
+                character_humor.context(humor_mode, text, facts, self._humor_turn),
+            )
+        # Build persona context (scene + humour suppression + length).
+        scene_result = persona_context.build_context(
+            in_combat=facts.get("telemetry", {}).get("combat", {}).get("in_combat"),
+            resting=facts.get("telemetry", {}).get("rest", {}).get("resting"),
+            health=facts.get("health"),
+            max_health=facts.get("max_health"),
+            humor_mode=humor_mode,
+            user_text=text,
+        )
+        # Assemble context blocks: scene, humour, examples.
+        blocks: list[str] = []
+        if scene_result["context_block"]:
+            blocks.append(scene_result["context_block"])
+        if scene_result["humor_suppressed"]:
+            blocks.append(character_humor.DISABLED)
+        else:
+            # Unified policy: humor text WITHOUT embedded example.
+            # Examples come only from the selector (0-1) + card mes_example (1).
+            blocks.append(
+                character_humor.context(
+                    humor_mode,
+                    text,
+                    facts,
+                    self._humor_turn,
+                    include_example=False,
+                )
+            )
+        # Dynamic example selection (budget: mes_example + 0-1 selected).
+        # Skip examples entirely when humour is suppressed (R5).
+        selected = []
+        if not scene_result["humor_suppressed"]:
+            selected = persona_examples.select(
+                text,
+                scene_result["scene"],
+                humor_mode,
+                self._humor_turn,
+                recent_ids=tuple(self._recent_example_ids),
+            )
+        example_block = persona_examples.format_block(selected)
+        if example_block:
+            blocks.append(example_block)
+        # Update anti-repetition state (R7).
+        for ex in selected:
+            self._recent_example_ids.append(ex["id"])
+        # Bounded history: keep only the last 6 IDs.
+        self._recent_example_ids = self._recent_example_ids[-6:]
+        # Token budget check (R6): drop optional examples/style if tight.
+        # Uses character approximation; real tokenizer measurement is pending.
+        combined_style = "".join(blocks)
+        if not persona_context.style_blocks_fit(context, combined_style):
+            # Drop optional examples first, then style, keep required context.
+            blocks = [
+                b
+                for b in blocks
+                if "EXAMPLE" not in b and "MARTIN_HUMOR_POLICY" not in b
+            ]
+            combined_style = "".join(blocks)
+            if not persona_context.style_blocks_fit(context, combined_style):
+                # Still too tight: keep only scene block (authoritative).
+                blocks = [b for b in blocks if "SCENE:" in b or "PROVENANCE:" in b]
+                combined_style = "".join(blocks)
+                if not persona_context.style_blocks_fit(context, combined_style):
+                    # Required context alone exceeds budget: explicit refusal.
+                    raise HomeError("context_budget_overflow")
+        context = character_humor.append_context(context, "".join(blocks))
+        return context
+
     def _ask(self, text: str):
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
             raise HomeError("invalid_input")
         data = self._timed("registry_read", self.load)
+        # Quarantine guard (R1): block generation on contaminated scene.
+        if data["status"] == "quarantined" or len(self._rejected_tracker) > 0:
+            raise HomeError("recovery_required_new_conversation")
         if data["status"] != "ready":
             raise HomeError("previous_outcome_unknown_choose_new_conversation")
         self._timed("pre_safety", self.safe)
@@ -256,17 +352,11 @@ class PersistentDialogue:
             raise HomeError("new_epoch_choose_continue_or_new_conversation")
         humor_mode = character_humor.load(self.homes.project)["mode"]
         facts = self.verified_details[1]
+        # Humour turn counter: only conversational turns increment it.
+        # Commands and factual routes return before reaching _ask.
         if character_humor.eligible(text, facts):
             self._humor_turn += 1
-        context = character_humor.append_context(
-            context,
-            character_humor.context(
-                humor_mode,
-                text,
-                facts,
-                self._humor_turn,
-            ),
-        )
+        context = self._style_context(text, facts, humor_mode, context)
         data.update(status="pending", turn_id=uuid.uuid4().hex)
         self._timed("pending_write", atomic_json, self.path, data)
         generation_started = time.perf_counter()
@@ -304,6 +394,25 @@ class PersistentDialogue:
             or result.get("structured") is not None
         ):
             raise HomeError("invalid_reply_outcome_unknown")
+        # Process the reply through the output-layer decision contract BEFORE
+        # marking ready (R1: decide lifecycle before writing ready status).
+        turn_id = data.get("turn_id", "")
+        speech_result = process_reply(message["content"], turn_id=turn_id)
+        # Store the turn-bound outcome for consumers on EVERY path, including
+        # rejections, so a rejected turn can never expose a previous accepted
+        # outcome (R1: carry display/spoken/skip decision through consumers).
+        self.last_speech_result = speech_result
+        if speech_result.decision in (
+            Decision.REJECTED_SENSITIVE,
+            Decision.REJECTED_UNVERIFIED_CLAIM,
+            Decision.REJECTED_INCOMPLETE,
+        ):
+            # Quarantine (R1): durable fence via registry status.
+            self._rejected_tracker.record(turn_id, speech_result.decision.value)
+            data["status"] = "quarantined"
+            self._timed("reply_write", atomic_json, self.path, data)
+            return speech_result.display
+        # Accepted or speech_skipped: mark ready, return display.
         data["status"] = "ready"
         self._timed("reply_write", atomic_json, self.path, data)
-        return message["content"]
+        return speech_result.display

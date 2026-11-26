@@ -211,6 +211,35 @@ def test_unknown_model_outcome_remains_blocked_even_for_factual_query(session):
     d.bridge.current_details.assert_not_called()
 
 
+def test_quarantined_scene_reports_recovery_not_unknown(session):
+    d, _ = session
+    data = d.load()
+    data["status"] = "quarantined"
+    atomic_json(d.path, data)
+    with pytest.raises(HomeError, match="recovery_required_new_conversation"):
+        d.ask("сколько у тебя здоровья")
+    with pytest.raises(HomeError, match="recovery_required_new_conversation"):
+        d.ask("Мартин, расскажи историю")
+    with pytest.raises(HomeError, match="recovery_required_new_conversation"):
+        d.connect()
+
+
+def test_health_paraphrases_answer_from_validated_snapshot(session):
+    d, _ = session
+    for phrase in (
+        "Мартин, сколько у тебя осталось здоровья?",
+        "Сколько здоровья осталось",
+        "сколько здоровья у тебя",
+        "Мартин, какой у тебя хп",
+        "Как твоё хп?",
+        "Покажи хп",
+    ):
+        assert fq.classify(phrase) == "health"
+        answer = d.ask(phrase)
+        assert "37.5 из 100" in answer
+        assert "Источник: Bridge" in answer
+
+
 def test_ordinary_dialogue_remains_model_path(session):
     d, _ = session
     assert d.ask("Мартин, расскажи историю") == "Текст, не действие"

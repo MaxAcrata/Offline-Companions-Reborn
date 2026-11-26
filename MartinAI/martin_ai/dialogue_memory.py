@@ -73,9 +73,17 @@ def main():
     builtins.input = lambda prompt="": protocol.input(source, prompt)
     try:
         with redirect_stdout(protocol), redirect_stderr(protocol):
+            from .character_launcher import PROJECT
             from .character_launcher import main as memory_main
+            from .chasm_memory_policy import HomeError
+            from .persona_profile import memory_arguments
 
-            return memory_main(["--memory-only"], events=protocol.emit)
+            try:
+                options = memory_arguments(PROJECT)
+            except HomeError:
+                protocol.emit("error", "invalid_persona_profile_settings")
+                return 1
+            return memory_main(options, events=protocol.emit)
     finally:
         builtins.input = original
         protocol.flush()

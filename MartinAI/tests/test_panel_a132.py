@@ -155,6 +155,7 @@ def check_hidden_build():
     root.withdraw()
     p = panel()
     p.root = root
+    p.persona_mode = "persona"
 
     def base_build(self):
         controls = ttk.Frame(self.root)

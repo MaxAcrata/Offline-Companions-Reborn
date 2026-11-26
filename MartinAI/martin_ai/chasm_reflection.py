@@ -221,6 +221,10 @@ class MemoryDialogue(PersistentDialogue):
     def _ask(self, text):
         # Preserve a verified pre-request snapshot before the engine can mutate it.
         state = self._timed("snapshot_registry_read", self.load)
+        # Quarantine is a known rejection, not an unknown outcome: explain
+        # recovery instead of masking it behind the generic code (R1 fence).
+        if state["status"] == "quarantined" or len(self._rejected_tracker) > 0:
+            raise HomeError("recovery_required_new_conversation")
         if state["status"] != "ready":
             raise HomeError("previous_outcome_unknown_choose_new_conversation")
         self._timed("snapshot_safety", self.safe)
@@ -251,6 +255,9 @@ class Reflection:
     def guard(self):
         d = self.dialogue
         d.safe()
+        # Quarantine fence (R1): block reflection on contaminated scene.
+        if hasattr(d, "_rejected_tracker") and len(d._rejected_tracker) > 0:
+            raise HomeError("recovery_required_new_conversation")
         stamp, _ = d.current()
         data = d.load()
         if data["status"] != "ready" or data["epoch"] != stamp[1]:

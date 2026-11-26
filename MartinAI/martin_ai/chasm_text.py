@@ -161,18 +161,19 @@ def load_json(path: Path) -> Any:
 
 def validate_runtime(root: Path) -> None:
     """Require the dedicated, unmodified setup; never attach to a normal profile."""
+    from .prepare_chasm import ALLOWED_PROFILES
+
     try:
         manifest = load_json(root / "readonly-manifest.json")
+        profile = manifest["profile"]
+        if profile not in ALLOWED_PROFILES:
+            raise ValueError
         required = {
             "chasm.settings.json",
-            f"profiles/{PROFILE}/profile.json",
-            f"profiles/{PROFILE}/characters/Martin.png",
+            f"profiles/{profile}/profile.json",
+            f"profiles/{profile}/characters/Martin.png",
         }
-        if (
-            manifest["profile"] != PROFILE
-            or manifest["chasm_sha"] != CHASM_SHA
-            or set(manifest["sha256"]) != required
-        ):
+        if manifest["chasm_sha"] != CHASM_SHA or set(manifest["sha256"]) != required:
             raise ValueError
         for name, digest in manifest["sha256"].items():
             path = root / name
@@ -181,7 +182,7 @@ def validate_runtime(root: Path) -> None:
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError
         for base in (
-            root / "profiles" / PROFILE / "headless",
+            root / "profiles" / profile / "headless",
             root / "data" / "headless",
         ):
             # No game integration state is needed by this console prototype.
@@ -189,7 +190,7 @@ def validate_runtime(root: Path) -> None:
                 if any((base / folder).rglob("*.json")):
                     raise ValueError
         settings = load_json(root / "chasm.settings.json")
-        if settings["profile"] != PROFILE or settings["llm"]["provider"] != "local":
+        if settings["profile"] != profile or settings["llm"]["provider"] != "local":
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         raise fail(

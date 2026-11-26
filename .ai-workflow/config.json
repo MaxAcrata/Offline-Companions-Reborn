@@ -1,7 +1,7 @@
 {
-  "task_id": "A14.4-LATENCY",
+  "task_id": "MARTIN-PERSONA-A14-INTEGRATION",
   "mode": "manual",
-  "developer": "codex",
-  "reviewer": null,
-  "note": "No automatic reviewer/agents, commit, push or deployment."
+  "developer": "Codex",
+  "reviewer": "MiMo",
+  "note": "New isolated integration task explicitly requested by user. Persona source review role unchanged; no self-approval or automatic agent dispatch."
 }

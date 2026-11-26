@@ -548,3 +548,90 @@ def test_wrong_server_root_rejected(monkeypatch, tmp_path):
     )
     with pytest.raises(HomeError, match="wrong_chasm_home"):
         client.ready(tmp_path)
+
+
+def test_last_speech_result_is_turn_bound(dialogue):
+    dialogue.connect()
+    dialogue.chasm.reply["message"]["content"] = "Обычный ответ."
+    answer = dialogue.ask("Привет")
+    assert answer == "Обычный ответ."
+    accepted = dialogue.last_speech_result
+    assert accepted is not None and accepted.spoken is not None
+
+    dialogue.chasm.reply["message"]["content"] = "Я атаковал тролля"
+    notice = dialogue.ask("Продолжим")
+    rejected = dialogue.last_speech_result
+    # The rejected turn exposes its own outcome, never the accepted one.
+    assert rejected is not None and rejected is not accepted
+    assert rejected.spoken is None
+    assert rejected.display == notice
+
+
+def test_connected_remote_speech_uses_prepared_spoken_form(dialogue):
+    from martin_ai.persona_speech import process_reply
+    from martin_ai.remote_speech import RemoteSpeech
+
+    dialogue.connect()
+    raw = "Привет, *вздыхает* напарник."
+    dialogue.chasm.reply["message"]["content"] = raw
+    answer = dialogue.ask("Привет, напарник")
+    assert answer == raw  # exact displayed text preserved separately
+    emitted = []
+    speech = RemoteSpeech(
+        dialogue.homes.project, dialogue, lambda k, v: emitted.append((k, v))
+    )
+    speech.speak(answer)
+    requests = [v for k, v in emitted if k == "speech_request"]
+    assert requests
+    assert requests[-1]["text"] == process_reply(raw).spoken
+    assert requests[-1]["text"] == "Привет, напарник."
+
+
+def test_connected_remote_speech_skips_rejected_turn(dialogue):
+    from martin_ai.remote_speech import RemoteSpeech
+
+    dialogue.connect()
+    dialogue.chasm.reply["message"]["content"] = "Я атаковал тролля"
+    answer = dialogue.ask("Привет")
+    emitted = []
+    speech = RemoteSpeech(
+        dialogue.homes.project, dialogue, lambda k, v: emitted.append((k, v))
+    )
+    speech.speak(answer)
+    # Explicit rejection decision: the notice is displayed, never spoken.
+    assert [v for k, v in emitted if k == "speech_request"] == []
+
+
+def test_required_context_overflow_refuses_generation(dialogue, monkeypatch):
+    dialogue.connect()
+    huge = "x" * 12000  # 4000 estimated required tokens > 3648 input capacity
+    stamp = ("world", 7, "npc-id")
+    monkeypatch.setattr(dialogue, "current", lambda: (stamp, huge))
+    with pytest.raises(HomeError, match="context_budget_overflow"):
+        dialogue.ask("Привет")
+
+
+def test_known_secret_is_withheld_by_real_dialogue(dialogue, monkeypatch):
+    key = "sk-proj-" + "-".join(["REVIEWONLYA1"] * 4)
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    dialogue.connect()
+    dialogue.chasm.reply["message"]["content"] = key
+    answer = dialogue.ask("Привет, напарник")
+    assert key not in answer
+    assert dialogue.last_speech_result.spoken is None
+
+
+def test_known_secret_never_reaches_remote_speech(dialogue, monkeypatch):
+    from martin_ai.remote_speech import RemoteSpeech
+
+    key = "sk-proj-" + "-".join(["REVIEWONLYA1"] * 4)
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    dialogue.connect()
+    emitted = []
+    speech = RemoteSpeech(
+        dialogue.homes.project, dialogue, lambda k, v: emitted.append((k, v))
+    )
+    speech.speak(key)
+    requests = [v for k, v in emitted if k == "speech_request"]
+    assert all(key not in v.get("text", "") for v in requests)
+    assert requests == []

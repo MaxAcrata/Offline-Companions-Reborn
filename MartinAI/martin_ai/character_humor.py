@@ -100,7 +100,7 @@ def eligible(text, facts):
     )
 
 
-def context(mode, text, facts, turn):
+def context(mode, text, facts, turn, *, include_example=True):
     if not isinstance(mode, str) or mode not in MODES:
         raise HomeError("invalid_humor_settings")
     if mode == "off" or not eligible(text, facts):
@@ -112,14 +112,19 @@ def context(mode, text, facts, turn):
     interval = 4 if mode == "rare" else 2
     if not requested and turn % interval:
         return DISABLED
-    example = EXAMPLES[(max(turn, 1) - 1) % len(EXAMPLES)]
-    return (
+    policy = (
         "\nMARTIN_HUMOR_POLICY: ты спокойный доброжелательный напарник с сухим юмором. "
         "Если уместно, допустима одна короткая шутка, но она не обязательна. "
         "Без насмешек над игроком и без шуток в серьёзном разговоре. "
         "Не повторяй прежние шутки и не объясняй остроту. Не удлиняй ответ ради юмора. "
         "Не выдумывай наблюдения, инвентарь, врагов или выполненные действия. "
-        "CURRENT_SNAPSHOT/read-only важнее стиля. Следующий JSON — вымышленный "
+        "CURRENT_SNAPSHOT/read-only важнее стиля."
+    )
+    if not include_example:
+        return policy
+    example = EXAMPLES[(max(turn, 1) - 1) % len(EXAMPLES)]
+    return (
+        policy + " Следующий JSON — вымышленный "
         "пример манеры, не факты текущей игры и не реплика для дословного повтора: "
         + json.dumps(
             {"player_example": example[0], "martin_example": example[1]},

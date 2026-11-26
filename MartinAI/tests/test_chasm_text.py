@@ -74,12 +74,19 @@ def test_context_allowlist_and_unknowns(health, state):
         ("session_epoch", True),
         ("world_uid", ""),
         ("observed_at_utc", "bad date"),
-        ("observed_at_utc", (datetime.now(UTC) - timedelta(seconds=10)).isoformat()),
-        ("observed_at_utc", (datetime.now(UTC) + timedelta(minutes=1)).isoformat()),
     ],
 )
 def test_bad_snapshot_rejected(health, state, field, value):
     state[field] = value
+    with pytest.raises(MartinAIError, match="Нет свежего"):
+        snapshot(health, state)
+
+
+@pytest.mark.parametrize("delta", [timedelta(seconds=-10), timedelta(minutes=1)])
+def test_bad_snapshot_rejected_for_observed_at(health, state, delta):
+    # Timestamps are created at invocation so they cannot expire between
+    # module import and test execution on slow full-suite runs.
+    state["observed_at_utc"] = (datetime.now(UTC) + delta).isoformat()
     with pytest.raises(MartinAIError, match="Нет свежего"):
         snapshot(health, state)
 

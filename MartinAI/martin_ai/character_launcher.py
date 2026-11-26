@@ -17,13 +17,21 @@ from pathlib import Path
 from . import chasm_memory_a4
 from .chasm_dialogue_transport import LocalJSON
 from .chasm_memory_policy import HomeError, Identity, bound, no_links, read_json
-from .chasm_memory_store import MemoryHomes, atomic_json, home_lock
+from .chasm_memory_store import (
+    MemoryHomes,
+    atomic_json,
+    card_character_version,
+    home_lock,
+)
 from .chasm_reflection import MemoryClient, MemoryDialogue, Reflection
 from .errors import MartinAIError
 
 PROJECT = Path(__file__).resolve().parents[1]
 STATE_NAME = ".chasm-memory-a7"
-COMBAT_ROOT = Path("D:/Projects/Offline-Companions-Reborn/COMBAT-VOICE-01")
+# Opt-in persona-v1 candidate: prepared profile and the card version it carries.
+CANDIDATE_PROFILE = "valheim-martin-persona-v1"
+CANDIDATE_CARD_VERSION = "2.0-persona-v1"
+COMBAT_ROOT = Path("D:/Projects/Ai-character-A13-runtime-v3")
 TOOLS = Path(
     "D:/Projects/Offline-Companions-Reborn/TASK CHASM-BRIDGE-01/MartinAI/.runtime-tools"
 )
@@ -33,6 +41,39 @@ class PermanentHomes(MemoryHomes):
     def __init__(self, project):
         super().__init__(project)
         self.base = self.project / STATE_NAME
+
+
+def verify_candidate_identity(identity, registry, home):
+    """Verify actual card/home/scene identity of a launched candidate home.
+
+    Card: the embedded card is the persona-v1 candidate and is pinned by the
+    registry hash.  Home: the registry identity fields match the launch
+    identity.  Scene: the world/companion binding matches the same identity.
+    """
+    png = home / "profiles" / identity.profile_id / "characters/Martin.png"
+    if (
+        registry.get("namespace") != identity.namespace
+        or registry.get("world_uid") != identity.world_uid
+        or registry.get("companion_id") != identity.companion_id
+        or registry.get("profile_id") != identity.profile_id
+        or registry.get("card_initial_sha256")
+        != hashlib.sha256(png.read_bytes()).hexdigest()
+        or card_character_version(png) != CANDIDATE_CARD_VERSION
+    ):
+        raise HomeError("candidate_identity_mismatch")
+
+
+class CandidateHomes(PermanentHomes):
+    """Opt-in persona-v1 candidate homes, isolated from the accepted A7 home."""
+
+    def __init__(self, project):
+        super().__init__(project)
+        self.base = self.project / (STATE_NAME + "-candidate")
+
+    def initialize(self, identity, card=None):
+        registry = super().initialize(identity, card=card, profile=CANDIDATE_PROFILE)
+        verify_candidate_identity(identity, registry, self.base / identity.namespace)
+        return registry
 
 
 def state_root(project):
@@ -252,9 +293,12 @@ def session_options(homes, identity, bridge, port, *, ask=input):
         state = dialogue.load()
         current, _ = bridge.current()
         if state["status"] != "ready":
-            choice = ask(
-                "Ответ не подтверждён. 1 — новая беседа с архивом, 2 — выход: "
+            prompt = (
+                "Ответ отклонён. 1 — новая беседа с архивом, 2 — выход: "
+                if state["status"] == "quarantined"
+                else "Ответ не подтверждён. 1 — новая беседа с архивом, 2 — выход: "
             )
+            choice = ask(prompt)
             if choice != "1":
                 return None
             args.append("--new-conversation")
@@ -298,6 +342,11 @@ def main(argv=None, *, events=None):
     parser.add_argument("--memory-only", action="store_true")
     parser.add_argument("--diagnose", action="store_true")
     parser.add_argument(
+        "--candidate",
+        action="store_true",
+        help="opt-in persona-v1 candidate (isolated home, card 2.0-persona-v1)",
+    )
+    parser.add_argument(
         "--no-speech", action="store_true", help="A7-compatible text only"
     )
     args = parser.parse_args(argv)
@@ -321,8 +370,11 @@ def main(argv=None, *, events=None):
                 verify_combat(project, Path(settings["voice_project"]))
             bridge = LocalJSON(port, 2, token)
             stamp, _ = bridge.current()
-            homes = PermanentHomes(project)
+            homes_factory = CandidateHomes if args.candidate else PermanentHomes
+            homes = homes_factory(project)
             identity = Identity(stamp[0], stamp[2])
+            if args.candidate:
+                print("A7: candidate persona 2.0-persona-v1, isolated home.")
             if args.diagnose:
                 print("A7: Bridge и привязка готовы; память read-only.")
                 return 0
@@ -347,7 +399,11 @@ def main(argv=None, *, events=None):
             if is_new and settings["journaling_for_new_profiles"]:
                 options.append("--enable-journaling")
             print("A7: постоянная память. Данные A3/A6 не переносятся и не изменяются.")
-            print("Загружается модель. Затем откроется голосовая GUI.")
+            print(
+                "Загружается модель для диалога."
+                if args.memory_only
+                else "Загружается модель. Затем откроется голосовая GUI."
+            )
             hook = (
                 (lambda: start_voice(project, settings, token, port))
                 if settings["start_voice"] and not args.memory_only
@@ -369,7 +425,7 @@ def main(argv=None, *, events=None):
                     **({"events": events} if events is not None else {}),
                 )
             result = chasm_memory_a4.main(
-                options, homes_factory=PermanentHomes, on_ready=hook, **speech_options
+                options, homes_factory=homes_factory, on_ready=hook, **speech_options
             )
             print("Память закрыта. Голосовую GUI выключите и закройте отдельно.")
             return result
