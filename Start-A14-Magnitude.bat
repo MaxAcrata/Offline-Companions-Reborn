@@ -16,7 +16,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-magnitude status >nul 2>&1
+curl -s -m 2 -o nul http://127.0.0.1:10100/health
 if errorlevel 1 start "Magnitude serve" /min magnitude serve
 start "" "%MARTIN_PYTHONW%" -m martin_ai.unified_gui
 if errorlevel 1 (
