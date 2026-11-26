@@ -65,7 +65,9 @@ def command_status(enabled, bound, *, closing=False, restarting=False):
 
 
 def model_status(mode, engine, model):
-    name = "Локальная модель" if engine == "local" else "OpenAI API"
+    name = {"local": "Локальная модель", "magnitude": "Magnitude"}.get(
+        engine, "OpenAI API"
+    )
     state = {
         "starting": "ожидание готовности сеанса",
         "choice": "нужно решение по истории",
@@ -75,7 +77,9 @@ def model_status(mode, engine, model):
         "stopping": "завершение сеанса",
         "stopped": "сеанс закрыт",
     }.get(mode, "состояние неизвестно")
-    return f"Модель: {name} · {state}" + (f" · {model}" if engine != "local" else "")
+    return f"Модель: {name} · {state}" + (
+        f" · {model}" if engine not in ("local", "magnitude") else ""
+    )
 
 
 def command_help():

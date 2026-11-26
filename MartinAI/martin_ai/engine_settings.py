@@ -9,7 +9,11 @@ from ctypes import wintypes
 from .chasm_memory_policy import HomeError, read_json
 from .chasm_memory_store import atomic_json
 
-MODES = {"local": "Локальная модель", "openai": "OpenAI API (облако)"}
+MODES = {
+    "local": "Локальная модель",
+    "openai": "OpenAI API (облако)",
+    "magnitude": "Magnitude (локально)",
+}
 TARGET = "MartinAI/OpenAI/APIKey"
 
 
@@ -164,6 +168,10 @@ ERRORS = {
         "OpenAI: ответ пуст, обрезан или содержит недопустимые данные. Автоповтора нет."
     ),
     "invalid_engine_settings": "Неверные настройки движка; файл не сброшен.",
+    "magnitude_unavailable": (
+        "Magnitude недоступен. Запустите службу Magnitude (magnitude serve) "
+        "или Start-A14-Magnitude.bat и повторите."
+    ),
 }
 
 

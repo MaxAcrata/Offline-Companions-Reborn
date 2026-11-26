@@ -18,6 +18,9 @@ from .chasm_memory_policy import HomeError, no_links, read_json
 from .chasm_memory_store import home_lock
 from .chasm_text import CHASM_SHA
 
+MAGNITUDE_PORT = 10100
+MAGNITUDE_ENDPOINT = f"http://127.0.0.1:{MAGNITUDE_PORT}/inference"
+
 
 def digest(path: Path):
     with path.open("rb") as stream:
@@ -212,10 +215,11 @@ class Backends:
 
             engine = load(self.project)
             cloud = engine["mode"] == "openai"
+            magnitude = engine["mode"] == "magnitude"
             api_key = get_key() if cloud else None
             chasm_exe, llama_exe, model = (
                 verify_assets(self.project, self.tools, local=False)
-                if cloud
+                if cloud or magnitude
                 else verify_assets(self.project, self.tools)
             )
             tasklist = Path(os.environ["SystemRoot"]) / "System32/tasklist.exe"
@@ -235,12 +239,17 @@ class Backends:
             )  # nosec B603
             if b'"chasm-desktop.exe"' in listing.stdout.lower():
                 raise HomeError("another_chasm_running")
-            for port in (self.chasm.port, self.llm_port):
+            ports = (
+                (self.chasm.port,) if magnitude else (self.chasm.port, self.llm_port)
+            )
+            for port in ports:
                 with socket.socket() as probe:
                     probe.bind(("127.0.0.1", port))
             env = child_environment(
                 self.home, chasm_exe.parent, self.chasm.port, self.llm_port
             )
+            if magnitude:
+                env["CHASM_LLM_ENDPOINT"] = MAGNITUDE_ENDPOINT
             logs = self.home / "adapter/runs" / uuid.uuid4().hex
             logs.mkdir(parents=True)
             children = []
@@ -281,6 +290,26 @@ class Backends:
                             )
                         )
                         env["CHASM_LLM_ENDPOINT"] = relay.endpoint
+                    elif magnitude:
+                        import http.client
+
+                        deadline = time.monotonic() + 180
+                        while True:
+                            try:
+                                conn = http.client.HTTPConnection(
+                                    "127.0.0.1", MAGNITUDE_PORT, timeout=2
+                                )
+                                try:
+                                    conn.request("GET", "/health")
+                                    if conn.getresponse().status == 200:
+                                        break
+                                finally:
+                                    conn.close()
+                            except (OSError, http.client.HTTPException):
+                                pass
+                            if time.monotonic() >= deadline:
+                                raise HomeError("magnitude_unavailable")
+                            time.sleep(0.5)
                     else:
                         llama = start(
                             llama_exe,
