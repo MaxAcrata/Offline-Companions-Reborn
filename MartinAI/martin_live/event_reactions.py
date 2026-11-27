@@ -345,3 +345,47 @@ class ReactionPolicy:
         self._last_by_type[event.event_type] = now
         self._last_any = now
         return True
+
+
+class ReactionEngine:
+    """One-call facade for the voice worker: observe a validated state view.
+
+    Returns reaction requests ({"event": ..., "digest": ...}) for the GUI to
+    route to the memory child. All state lives here; the worker only wires
+    the poller and the fences.
+    """
+
+    def __init__(self, *, clock=time.monotonic, combat_detector=None):
+        self.history = EventHistory(clock=clock)
+        self.detector = ExtendedEventDetector(clock=clock, combat_detector=combat_detector)
+        self.policy = ReactionPolicy(clock=clock)
+
+    def observe(
+        self,
+        view: Any,
+        diagnostic: Any,
+        *,
+        ptt_held: bool = False,
+        memory_busy: bool = False,
+    ) -> list[dict]:
+        requests = []
+        for ev in self.detector.consume(view, diagnostic):
+            self.history.append(ev)
+            if self.policy.decide(
+                ev,
+                current=view.availability == "CURRENT",
+                ptt_held=ptt_held,
+                memory_busy=memory_busy,
+            ):
+                requests.append(
+                    {
+                        "event": {
+                            "event_id": ev.event_id,
+                            "type": ev.event_type,
+                            "details": dict(ev.details),
+                            "observed_at_utc": ev.observed_at_utc,
+                        },
+                        "digest": self.history.digest(),
+                    }
+                )
+        return requests

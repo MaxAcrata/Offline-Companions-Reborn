@@ -195,6 +195,41 @@ class Worker:
         self.player = PlaybackArbiter(player_class(device=self.cfg.output_device))
         self.player.start()
         self.install()
+        # TASK-2: read-only event reactions. Own poller/store; the pinned
+        # combat cue keeps its separate poller and HIGH priority untouched.
+        from martin_ai.state.poller import StatePoller
+        from martin_ai.state.store import GameStateStore
+
+        from martin_live.event_reactions import ReactionEngine
+
+        self.recording = False
+        self.reactions = ReactionEngine()
+        self.event_store = GameStateStore()
+        worker = self
+
+        def on_state(view):
+            try:
+                requests = worker.reactions.observe(
+                    view,
+                    worker.event_store.diagnostic,
+                    ptt_held=worker.recording,
+                    memory_busy=worker.policy.memory == "busy",
+                )
+            except Exception:
+                return  # reactions must never break the audio worker
+            for req in requests:
+                worker.emit("game_event", **req)
+
+        self.event_poller = StatePoller(
+            dispatch.BridgeClient(
+                os.environ.get("MARTINBRIDGE_TOKEN", ""),
+                port=self.cfg.command_bridge_port,
+                timeout=2,
+            ),
+            self.event_store,
+            on_state=on_state,
+        )
+        self.event_poller.start()
         self.speaker = threading.Thread(target=self.speech_loop, daemon=True)
         self.watcher = threading.Thread(target=self.watch, daemon=True)
         self.speaker.start()
@@ -340,14 +375,17 @@ class Worker:
 
             def event(name, payload):
                 if name == "recording_started":
+                    worker.recording = True
                     worker.captured = worker.policy.begin()
                     worker.player.abort()
                     worker.emit("recording_started")
-                elif name == "recording_stopped" and payload.get("path"):
-                    if len(worker.utterances) >= 256:
-                        worker.utterances.pop(next(iter(worker.utterances)))
-                    worker.utterances[Path(payload["path"]).name] = worker.captured
-                    worker.emit("recorded", utterance=Path(payload["path"]).name)
+                elif name == "recording_stopped":
+                    worker.recording = False
+                    if payload.get("path"):
+                        if len(worker.utterances) >= 256:
+                            worker.utterances.pop(next(iter(worker.utterances)))
+                        worker.utterances[Path(payload["path"]).name] = worker.captured
+                        worker.emit("recorded", utterance=Path(payload["path"]).name)
                 original(name, payload)
 
             kwargs["on_event"] = event
@@ -635,6 +673,8 @@ class Worker:
     def close(self):
         self.closed.set()
         self.stop_mic()
+        if self.event_poller is not None and not self.event_poller.stop():
+            logging.getLogger(__name__).warning("Event poller did not stop")
         if self.mic_thread is not None:
             self.mic_thread.join()
         self.player.close()

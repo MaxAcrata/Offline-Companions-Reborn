@@ -1,5 +1,6 @@
 """A12 opt-in unified GUI. Existing standalone launchers remain available."""
 
+import json
 import os
 import threading
 import tkinter as tk
@@ -512,6 +513,8 @@ class Panel(dialogue_gui.Panel):
             self.audio.control({"type": "turn", "turn": self.turn})
         self.admitted = None
         ok = super().send(text)
+        if ok:
+            self.pending_turn = True
         self.sync_audio()
         return ok
 
@@ -545,6 +548,8 @@ class Panel(dialogue_gui.Panel):
         is_memory = (
             source == "memory" or isinstance(source, tuple) and source[0] == "memory"
         )
+        if is_memory and kind == "answer":
+            self.pending_turn = False
         if is_memory and kind == "turn_stage_metrics":
             self.write("Стадии диалога, мс: " + str(value))
             return
@@ -616,6 +621,28 @@ class Panel(dialogue_gui.Panel):
                 elif stage == "dialogue":
                     self.admitted = value["utterance"]
                     self.send(value["text"])
+                elif stage == "game_event":
+                    # TASK-2: contextual reaction. Never preempt a pending
+                    # player turn; dropped reactions are fine (cooldowns).
+                    event, digest = value.get("event"), value.get("digest")
+                    if (
+                        isinstance(event, dict)
+                        and isinstance(digest, list)
+                        and not getattr(self, "pending_turn", False)
+                        and self.admitted is None
+                    ):
+                        self.write("Событие: " + str(event.get("type")))
+                        self.send(
+                            "/react "
+                            + json.dumps(
+                                {
+                                    "type": event.get("type"),
+                                    "details": event.get("details") or {},
+                                    "digest": digest,
+                                },
+                                ensure_ascii=True,
+                            )
+                        )
                 elif stage == "route":
                     if value.get("route") in {"blocked", "rejected"}:
                         self.say(

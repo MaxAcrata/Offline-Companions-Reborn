@@ -248,6 +248,32 @@ def main(
                                         entry["createdAt"] + " " + entry["text"],
                                     )
                                 print(entry["createdAt"], entry["text"])
+                        elif text.startswith("/react "):
+                            # TASK-2: GUI-routed game event reaction. Same
+                            # generation path and fences as a player turn.
+                            payload = json.loads(text[len("/react "):])
+                            if (
+                                not isinstance(payload, dict)
+                                or set(payload) - {"type", "details", "digest"}
+                                or not isinstance(payload.get("type"), str)
+                            ):
+                                raise HomeError("unknown_local_command")
+                            if events is not None:
+                                events("phase", "thinking")
+                            answer = dialogue.react(
+                                payload["type"],
+                                payload.get("details"),
+                                digest=payload.get("digest"),
+                            )
+                            if events is not None:
+                                events("answer", answer)
+                                metrics = getattr(dialogue, "last_turn_metrics", None)
+                                if isinstance(metrics, dict):
+                                    events("turn_metrics", metrics)
+                            print(f"Мартин> {answer}")
+                            if speaker is not None:
+                                speaker.speak(answer)
+                            emit_game_context(events, dialogue.verified_details)
                         else:
                             if text.lstrip().startswith("/"):
                                 raise HomeError("unknown_local_command")

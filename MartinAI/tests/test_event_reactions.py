@@ -314,3 +314,29 @@ def test_event_summary_health_details():
     s = event_summary(HEALTH_DROP, {"health_before": 93.4, "health_after": 61.2})
     assert "93.4" in s and "61.2" in s
     assert event_summary(GATHER_STARTED) == "Мартин начал добычу ресурсов"
+
+
+# --- ReactionEngine facade -------------------------------------------------
+
+
+def test_engine_emits_request_with_digest_and_fences():
+    from martin_live.event_reactions import ReactionEngine
+
+    clock = FakeClock()
+    engine = ReactionEngine(clock=clock, combat_detector=FakeCombat())
+    engine.detector = make_detector(clock=clock)
+    engine.policy = ReactionPolicy(clock=clock)
+    engine.history = EventHistory(clock=clock)
+    engine.detector.consume(view(1), diag(harvest=True))  # baseline
+    engine.detector.consume(view(2), diag(harvest=False))
+    reqs = engine.observe(view(3), diag(harvest=False))
+    assert len(reqs) == 1
+    assert reqs[0]["event"]["type"] == GATHER_STOPPED
+    assert any(d["type"] == GATHER_STOPPED for d in reqs[0]["digest"])
+    # fences suppress further reactions
+    engine.detector.consume(view(4), diag(harvest=True))
+    assert engine.observe(view(5), diag(harvest=True), ptt_held=True) == []
+    assert engine.observe(view(6), diag(harvest=True), memory_busy=True) == []
+    clock.advance(100)
+    engine.detector.consume(view(7), diag(harvest=False))
+    assert len(engine.observe(view(8), diag(harvest=False))) == 1
