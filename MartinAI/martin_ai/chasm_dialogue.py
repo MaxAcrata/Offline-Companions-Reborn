@@ -12,7 +12,7 @@ from . import character_humor, factual_queries, persona_context, persona_example
 from .chasm_dialogue_transport import BASE, CHAT, presence
 from .chasm_memory_policy import HomeError, Identity, read_json
 from .chasm_memory_store import MemoryHomes, atomic_json, card_character_version
-from .persona_speech import Decision, RejectedTurnTracker, process_reply
+from .persona_speech import Decision, RejectedTurnTracker, evidence_from_facts, process_reply
 from .turn_timing import StageTimer
 
 
@@ -396,23 +396,26 @@ class PersistentDialogue:
             raise HomeError("invalid_reply_outcome_unknown")
         # Process the reply through the output-layer decision contract BEFORE
         # marking ready (R1: decide lifecycle before writing ready status).
+        # TASK-2 (MAJOR-1): corroborated activity topics relax the action-claim
+        # guard; only sensitive content quarantines the scene. Unverified or
+        # incomplete replies are per-turn rejections — the conversation lives.
         turn_id = data.get("turn_id", "")
-        speech_result = process_reply(message["content"], turn_id=turn_id)
+        speech_result = process_reply(
+            message["content"],
+            turn_id=turn_id,
+            evidence=evidence_from_facts(facts),
+        )
         # Store the turn-bound outcome for consumers on EVERY path, including
         # rejections, so a rejected turn can never expose a previous accepted
         # outcome (R1: carry display/spoken/skip decision through consumers).
         self.last_speech_result = speech_result
-        if speech_result.decision in (
-            Decision.REJECTED_SENSITIVE,
-            Decision.REJECTED_UNVERIFIED_CLAIM,
-            Decision.REJECTED_INCOMPLETE,
-        ):
+        if speech_result.decision == Decision.REJECTED_SENSITIVE:
             # Quarantine (R1): durable fence via registry status.
             self._rejected_tracker.record(turn_id, speech_result.decision.value)
             data["status"] = "quarantined"
             self._timed("reply_write", atomic_json, self.path, data)
             return speech_result.display
-        # Accepted or speech_skipped: mark ready, return display.
+        # Accepted, speech_skipped or per-turn rejected: mark ready, return display.
         data["status"] = "ready"
         self._timed("reply_write", atomic_json, self.path, data)
         return speech_result.display

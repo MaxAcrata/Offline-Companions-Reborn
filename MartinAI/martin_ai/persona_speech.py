@@ -238,7 +238,59 @@ def _provenance_covered(clauses: list[str]) -> set[int]:
     return covered
 
 
-def has_unverified_action_claim(text: str) -> bool:
+# TASK-2 (MAJOR-1): activity topics corroborated by validated telemetry.
+# A claim whose clause topic is covered by current evidence is not treated
+# as unverified. Substring stems here are deliberately permissive: they can
+# only *relax* rejection when authoritative telemetry corroborates activity.
+_EVIDENCE_TOPICS = {
+    "gather": ("дерев", "руб", "топор", "камен", "кирк", "добыч", "руд"),
+    "combat": ("бой", "битв", "атак", "враг", "удар", "сраж", "убил", "сразил", "меч", "щит"),
+    "smelt": ("плавк", "плавиль", "слиток", "печь"),
+    "cook": ("готов", "кухн", "котел", "варев"),
+    "farm": ("ферм", "грядк", "посад", "урожай", "семен"),
+    "fish": ("рыб", "удочк", "улов"),
+    "hunt": ("охот", "звер", "кабан", "олень"),
+    "repair": ("ремонт", "починк", "постро", "верстак"),
+}
+
+
+def _clause_topics(clause: str) -> set[str]:
+    value = _normalize(clause)
+    return {
+        topic
+        for topic, stems in _EVIDENCE_TOPICS.items()
+        if any(stem in value for stem in stems)
+    }
+
+
+def evidence_from_facts(facts: dict) -> frozenset[str]:
+    """Derive corroborated activity topics from validated snapshot facts."""
+    topics: set[str] = set()
+    telemetry = facts.get("telemetry") if isinstance(facts, dict) else None
+    if not isinstance(telemetry, dict):
+        return frozenset()
+    activity = telemetry.get("activity")
+    controllers = activity.get("controllers") if isinstance(activity, dict) else None
+    if isinstance(controllers, dict):
+        for key, topic in (
+            ("harvest", "gather"),
+            ("smelt", "smelt"),
+            ("cook", "cook"),
+            ("farm", "farm"),
+            ("fish", "fish"),
+            ("hunt", "hunt"),
+            ("repair", "repair"),
+            ("upkeep", "repair"),
+        ):
+            if controllers.get(key) is True:
+                topics.add(topic)
+    combat = telemetry.get("combat")
+    if isinstance(combat, dict) and combat.get("in_combat") is True:
+        topics.add("combat")
+    return frozenset(topics)
+
+
+def has_unverified_action_claim(text: str, evidence: frozenset[str] | None = None) -> bool:
     """Return True when text asserts a completed action without evidence.
 
     Finite coverage: regex cannot prove universal semantic truth.
@@ -247,6 +299,8 @@ def has_unverified_action_claim(text: str) -> bool:
     Provenance scope: fiction/quotation/hypothetical markers attach to the
     relevant clause (and to the assertion a bare attribution prefix
     introduces), never as blanket permission for the whole sentence.
+    TASK-2: ``evidence`` (corroborated activity topics from validated
+    telemetry) relaxes rejection only for clauses whose topic is covered.
     """
     # Split by sentences first, then by clauses within each sentence.
     import re as _re
@@ -265,6 +319,8 @@ def has_unverified_action_claim(text: str) -> bool:
             if _clause_has_negation(clause):
                 continue
             if _stem_match(_normalize(clause), _ACTION_CLAIM_STEMS):
+                if evidence and (_clause_topics(clause) & evidence):
+                    continue
                 return True
     return False
 
@@ -532,12 +588,15 @@ def process_reply(
     *,
     turn_id: str = "",
     cancelled: bool = False,
+    evidence: frozenset[str] | None = None,
 ) -> SpeechResult:
     """Process one generated reply through the output-layer decision contract.
 
     raw is the raw model output.  It is NEVER exposed in the result for
     rejections.  For accepted/speech_skipped, display is the policy-approved
     text (which may be the raw text itself when no transformation is needed).
+    TASK-2: ``evidence`` carries activity topics corroborated by validated
+    telemetry; corroborated action claims are not rejected as unverified.
     """
     if cancelled:
         return SpeechResult(
@@ -569,7 +628,7 @@ def process_reply(
         )
 
     # Unverified action/state claim check.
-    if has_unverified_action_claim(raw) or has_unverified_state_claim(raw):
+    if has_unverified_action_claim(raw, evidence) or has_unverified_state_claim(raw):
         return SpeechResult(
             decision=Decision.REJECTED_UNVERIFIED_CLAIM,
             display=_SAFE_NOTICES[Decision.REJECTED_UNVERIFIED_CLAIM],

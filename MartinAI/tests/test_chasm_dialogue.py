@@ -635,3 +635,77 @@ def test_known_secret_never_reaches_remote_speech(dialogue, monkeypatch):
     requests = [v for k, v in emitted if k == "speech_request"]
     assert all(key not in v.get("text", "") for v in requests)
     assert requests == []
+
+
+# --- TASK-2 (MAJOR-1): evidence-aware guard + per-turn rejection -----------
+
+
+def _reply(content):
+    return {
+        "speaker": {"characterId": "Martin", "participantId": "npc:martin"},
+        "message": {"content": content},
+    }
+
+
+def test_unverified_claim_is_per_turn_not_scene_quarantine(dialogue):
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("Я взял меч и ударил врага.")
+    answer = dialogue.ask("Что ты делаешь?")
+    assert answer == "Не могу подтвердить это утверждение."
+    assert dialogue.load()["status"] == "ready"
+    # The conversation continues without a new-conversation recovery.
+    dialogue.chasm.reply = _reply("Стою рядом.")
+    assert dialogue.ask("И что дальше?") == "Стою рядом."
+
+
+def test_corroborated_action_claim_accepted(dialogue):
+    facts = {
+        "health": 90.0,
+        "max_health": 100.0,
+        "telemetry": {
+            "activity": {"controllers": {"harvest": True}},
+            "combat": {"in_combat": False},
+        },
+    }
+    dialogue.bridge.current_details.return_value = (
+        ("world", 7, "npc-id"),
+        "CURRENT_SNAPSHOT={}",
+        facts,
+        True,
+    )
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("Я начал рубить дерево.")
+    assert dialogue.ask("Чем занят?") == "Я начал рубить дерево."
+    assert dialogue.load()["status"] == "ready"
+    assert dialogue.last_speech_result.spoken == "Я начал рубить дерево."
+
+
+def test_uncorroborated_topic_still_rejected(dialogue):
+    facts = {
+        "health": 90.0,
+        "max_health": 100.0,
+        "telemetry": {
+            "activity": {"controllers": {"harvest": True}},
+            "combat": {"in_combat": False},
+        },
+    }
+    dialogue.bridge.current_details.return_value = (
+        ("world", 7, "npc-id"),
+        "CURRENT_SNAPSHOT={}",
+        facts,
+        True,
+    )
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("Я убил врага щитом.")
+    assert dialogue.ask("Что ты делаешь?") == "Не могу подтвердить это утверждение."
+    assert dialogue.load()["status"] == "ready"
+
+
+def test_sensitive_content_still_quarantines_scene(dialogue):
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("api_key=sk-abc123def456ghi789jkl012mno345pqr678stu")
+    answer = dialogue.ask("Привет")
+    assert answer == "Ответ не может быть показан."
+    assert dialogue.load()["status"] == "quarantined"
+    with pytest.raises(HomeError, match="recovery_required_new_conversation"):
+        dialogue.ask("Ещё раз")
