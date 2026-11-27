@@ -19,6 +19,8 @@ from martin_live.event_reactions import (
     ExtendedEventDetector,
     ReactionEvent,
     ReactionPolicy,
+    event_summary,
+    render_digest,
 )
 
 PINNED = Path("D:/Projects/Ai-character-A13-runtime-v3/MartinAI")
@@ -288,3 +290,27 @@ print(json.dumps(types))
     types = json.loads(out.stdout.strip().splitlines()[-1])
     assert types[0] == COMBAT_STARTED
     assert COMBAT_ENDED in types  # after 3 false samples + 2s grace
+
+
+# --- digest rendering ------------------------------------------------------
+
+
+def test_render_digest_bounded_and_typed():
+    items = [
+        {"type": COMBAT_ENDED, "age_s": 3.0, "details": {}},
+        {"type": "MADE_UP", "age_s": 1.0, "details": {}},
+        {"type": HEALTH_DROP, "age_s": 2.0, "details": {"health_before": 90, "health_after": 60}},
+    ]
+    block = render_digest(items)
+    assert "RECENT_EVENTS" in block
+    assert COMBAT_ENDED in block and HEALTH_DROP in block
+    assert "MADE_UP" not in block
+    assert render_digest([]) == ""
+    many = [{"type": GATHER_STARTED, "age_s": float(i), "details": {"x": "y" * 40}} for i in range(100)]
+    assert len(render_digest(many)) <= 1200
+
+
+def test_event_summary_health_details():
+    s = event_summary(HEALTH_DROP, {"health_before": 93.4, "health_after": 61.2})
+    assert "93.4" in s and "61.2" in s
+    assert event_summary(GATHER_STARTED) == "Мартин начал добычу ресурсов"

@@ -709,3 +709,23 @@ def test_sensitive_content_still_quarantines_scene(dialogue):
     assert dialogue.load()["status"] == "quarantined"
     with pytest.raises(HomeError, match="recovery_required_new_conversation"):
         dialogue.ask("Ещё раз")
+
+
+def test_react_rides_event_digest_in_extra_context(dialogue):
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("Похоже, отбились. Передохнём.")
+    digest = [{"type": "COMBAT_ENDED", "age_s": 4.0, "details": {}}]
+    answer = dialogue.react("COMBAT_ENDED", digest=digest)
+    assert answer == "Похоже, отбились. Передохнём."
+    generate = [c for c in dialogue.chasm.calls if c[1].endswith("/generate")][-1]
+    body = generate[2]
+    assert body["message"].startswith("[Событие]")
+    assert "RECENT_EVENTS" in body["extraContext"]
+    assert "COMBAT_ENDED" in body["extraContext"]
+    assert body["actionBookScopes"] == []
+
+
+def test_react_rejects_unknown_event_type(dialogue):
+    dialogue.connect()
+    with pytest.raises(HomeError, match="invalid_input"):
+        dialogue.react("MADE_UP_EVENT")

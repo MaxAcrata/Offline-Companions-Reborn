@@ -208,7 +208,7 @@ class PersistentDialogue:
         self._rejected_tracker.clear()
         self._recent_example_ids = []
 
-    def ask(self, text: str):
+    def ask(self, text: str, *, event_digest: list | None = None):
         if not self._turn_lock.acquire(blocking=False):
             raise HomeError("turn_in_progress")
         started = time.perf_counter()
@@ -224,7 +224,7 @@ class PersistentDialogue:
             if intent is not None:
                 self.last_answer_source = "bridge"
                 return self._factual_answer(intent)
-            return self._ask(text)
+            return self._ask(text, event_digest)
         finally:
             self.last_turn_metrics = {
                 "source": self.last_answer_source,
@@ -237,6 +237,19 @@ class PersistentDialogue:
     def _timed(self, stage, action, *args):
         timer = getattr(self, "_stage_timer", None)
         return action(*args) if timer is None else timer.call(stage, action, *args)
+
+    def react(self, event_type: str, details: dict | None = None, *, digest: list | None = None):
+        """TASK-2: one short contextual line about an observed game event.
+
+        Same generation path, fences and output guard as a player turn; the
+        event digest rides extraContext, never the player-message channel.
+        """
+        from martin_live.event_reactions import EVENT_TYPES, event_summary
+
+        if event_type not in EVENT_TYPES:
+            raise HomeError("invalid_input")
+        text = "[Событие] " + event_summary(event_type, details) + " Отреагируй одной короткой репликой."
+        return self.ask(text, event_digest=digest)
 
     def _factual_answer(self, intent):
         # No pending turn, checkpoint, journal or confirmed-fact write. Unknown
@@ -257,9 +270,14 @@ class PersistentDialogue:
             raise HomeError("session_changed_reply_discarded")
         return factual_queries.render(intent, self.verified_details[1])
 
-    def _style_context(self, text, facts, humor_mode, context):
+    def _style_context(self, text, facts, humor_mode, context, event_digest=None):
         if not persona_context.style_blocks_fit(context, ""):
             raise HomeError("context_budget_overflow")
+        digest_block = ""
+        if event_digest:
+            from martin_live.event_reactions import render_digest
+
+            digest_block = render_digest(event_digest)
         png = (
             self.home / "profiles" / self.identity.profile_id / "characters/Martin.png"
         )
@@ -267,7 +285,8 @@ class PersistentDialogue:
             # Selecting the A14 card must not silently add persona examples.
             return character_humor.append_context(
                 context,
-                character_humor.context(humor_mode, text, facts, self._humor_turn),
+                character_humor.context(humor_mode, text, facts, self._humor_turn)
+                + digest_block,
             )
         # Build persona context (scene + humour suppression + length).
         scene_result = persona_context.build_context(
@@ -310,6 +329,9 @@ class PersistentDialogue:
         example_block = persona_examples.format_block(selected)
         if example_block:
             blocks.append(example_block)
+        # TASK-2 (MAJOR-2): bounded recent-event digest for contextual lines.
+        if digest_block:
+            blocks.append(digest_block)
         # Update anti-repetition state (R7).
         for ex in selected:
             self._recent_example_ids.append(ex["id"])
@@ -327,8 +349,12 @@ class PersistentDialogue:
             ]
             combined_style = "".join(blocks)
             if not persona_context.style_blocks_fit(context, combined_style):
-                # Still too tight: keep only scene block (authoritative).
-                blocks = [b for b in blocks if "SCENE:" in b or "PROVENANCE:" in b]
+                # Still too tight: keep scene block and event digest (authoritative).
+                blocks = [
+                    b
+                    for b in blocks
+                    if "SCENE:" in b or "PROVENANCE:" in b or "RECENT_EVENTS" in b
+                ]
                 combined_style = "".join(blocks)
                 if not persona_context.style_blocks_fit(context, combined_style):
                     # Required context alone exceeds budget: explicit refusal.
@@ -336,7 +362,7 @@ class PersistentDialogue:
         context = character_humor.append_context(context, "".join(blocks))
         return context
 
-    def _ask(self, text: str):
+    def _ask(self, text: str, event_digest: list | None = None):
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
             raise HomeError("invalid_input")
         data = self._timed("registry_read", self.load)
@@ -356,7 +382,7 @@ class PersistentDialogue:
         # Commands and factual routes return before reaching _ask.
         if character_humor.eligible(text, facts):
             self._humor_turn += 1
-        context = self._style_context(text, facts, humor_mode, context)
+        context = self._style_context(text, facts, humor_mode, context, event_digest)
         data.update(status="pending", turn_id=uuid.uuid4().hex)
         self._timed("pending_write", atomic_json, self.path, data)
         generation_started = time.perf_counter()
