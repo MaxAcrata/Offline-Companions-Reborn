@@ -14,7 +14,12 @@ from . import audio_devices, speech_engine
 from .character_launcher import load_settings, verify_combat
 from .chasm_memory_policy import HomeError
 from .dialogue_speech import speech_settings
-from .voice_dialogue import PROJECT, child_environment, runtime_python
+from .voice_dialogue import (
+    PROJECT,
+    child_environment,
+    release_owned_child,
+    runtime_python,
+)
 
 
 class UnifiedProcess:
@@ -30,6 +35,8 @@ class UnifiedProcess:
         self.mic_request = None
         self.requested_identity = None
         self.opened_identity = None
+        self._release_thread = None
+        self.stderr_log = None
 
     @property
     def active(self):
@@ -79,6 +86,26 @@ class UnifiedProcess:
         self.expected_shutdown = self.expected_shutdown or expected
         self.closed.set()
         self.stopping.set()
+        # STAGE-A: schedule a bounded guaranteed release independent of _run,
+        # which may itself be blocked reading the worker's stdout.
+        self._schedule_release()
+
+    def _schedule_release(self):
+        # STAGE-A guard: schedule the bounded guaranteed release ONLY once a
+        # shutdown has been requested. On a normal launch this must be a no-op
+        # — release_owned_child would otherwise kill a healthy worker after
+        # the grace expires (observed live 2026-11-29 as "Аудиопроцесс
+        # остановился" ~8 s after mic ON). shutdown() sets closed first, so it
+        # still schedules; _run also calls this after Popen to cover the race
+        # where shutdown happened before the child existed.
+        if not self.closed.is_set():
+            return
+        if self.process is None or self._release_thread is not None:
+            return
+        self._release_thread = threading.Thread(
+            target=release_owned_child, args=(self.process,), daemon=True
+        )
+        self._release_thread.start()
 
     def _write(self):
         try:
@@ -92,6 +119,19 @@ class UnifiedProcess:
         except (OSError, ValueError):
             self.closed.set()
         finally:
+            # STAGE-A: drain any frames enqueued just before shutdown (e.g. the
+            # mic_off that close() posts right before audio.shutdown) so the
+            # worker still gets the managed wind-down instead of only EOF.
+            with contextlib.suppress(OSError, ValueError):
+                while True:
+                    try:
+                        frame = self.controls.get_nowait()
+                    except queue.Empty:
+                        break
+                    self.process.stdin.write(
+                        json.dumps(frame, ensure_ascii=True) + "\n"
+                    )
+                    self.process.stdin.flush()
             with contextlib.suppress(OSError, ValueError):
                 # Worker closes microphone/audio on EOF.
                 self.process.stdin.close()
@@ -137,18 +177,28 @@ class UnifiedProcess:
             env["MARTIN_VOICE_RUNTIME"] = settings["voice_project"]
             if self.token:
                 env["MARTINBRIDGE_TOKEN"] = self.token
+            # STAGE-A: keep the worker's stderr (pinned runtime cleanup logs,
+            # tracebacks) for diagnosis instead of discarding it; truncated on
+            # every launch so the file stays bounded.
+            stderr_log = None
+            with contextlib.suppress(OSError):
+                stderr_log = open(PROJECT / ".chasm-memory-a7/voice-worker.log", "wb")
+            self.stderr_log = stderr_log
             self.process = subprocess.Popen(  # nosec B603
                 [runtime_python(), "-u", str(PROJECT / "martin_live/voice_worker.py")],
                 cwd=PROJECT,
                 env=env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=stderr_log if stderr_log is not None else subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="strict",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            # Covers the race where shutdown() ran before the child existed;
+            # _schedule_release is a no-op on a normal (non-closed) launch.
+            self._schedule_release()
             self.process.stdin.write(
                 json.dumps(
                     {
@@ -203,8 +253,15 @@ class UnifiedProcess:
             if writer is not None:
                 writer.join()
             if self.process is not None:
-                self.process.wait()
+                # STAGE-A: bounded — a hung worker must not keep the GUI, its
+                # lock or the audio devices alive (release_owned_child is
+                # idempotent with the shutdown watchdog).
+                release_owned_child(self.process)
                 self.process.stdout.close()
+            stderr_log = getattr(self, "stderr_log", None)
+            if stderr_log is not None:
+                with contextlib.suppress(OSError):
+                    stderr_log.close()
             self.requested = False
             self.emit(
                 "stopped",

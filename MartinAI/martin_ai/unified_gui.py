@@ -3,6 +3,7 @@
 import json
 import os
 import threading
+import time
 import tkinter as tk
 import uuid
 from pathlib import Path
@@ -28,6 +29,16 @@ class Panel(dialogue_gui.Panel):
     panel_subtitle = (
         "A14 + Persona · раздельные профили памяти · голосовые игровые команды"
     )
+    # Class-level defaults so minimal panels (and headless tests that bypass
+    # __init__) keep the AUDIT-REREMEDIATION fences defined.
+    capture_floor = None
+    speech_turn = None
+    speech_correlation = None
+    react_correlation = None
+    # AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1): capture generation of the reaction
+    # request currently in flight, echoed with its delivery ack/nack.
+    react_generation = None
+    speech_generation = None
     initial_memory_notice = (
         "Загружается память выбранной карточки. Профили разделены; "
         "история из A14 и прежнего Persona автоматически не переносится. "
@@ -57,6 +68,28 @@ class Panel(dialogue_gui.Panel):
         self.audio_port = 8765
         self.restart_audio = False
         self.audio_restart_waiting = False
+        # AUDIT-FIX (F5/F2) reaction lifecycle fences:
+        # pending_turn — an actual unfinished generation (set on the memory
+        # child's thinking phase, cleared on its terminal answer/error);
+        # react_turn — the turn id of an in-flight /react, so a PTT-started
+        # turn makes the old react answer stale and it is never displayed;
+        # voice_hold/voice_hold_at — a PTT recording is in progress (with an
+        # expiry so a lost stage can never block reactions forever).
+        self.pending_turn = False
+        self.react_turn = None
+        self.voice_hold = False
+        self.voice_hold_at = 0.0
+        # AUDIT-REREMEDIATION (R2): cancellation/admission epoch floor. It
+        # only ever rises within one audio process (worker generations) and
+        # resets when a new audio process reports ready. Events captured
+        # before the last known cancellation (PTT, reconnect, rebind) are
+        # permanently inadmissible even inside the 120 s age window.
+        self.capture_floor = None
+        # AUDIT-REREMEDIATION (R3): correlation token of the currently
+        # displayed generation; speech may only ever be stamped with the
+        # ORIGINATING turn, never relabeled with the newest one.
+        self.speech_turn = None
+        self.react_correlation = None
         super().__init__(root)
         self.audio.token = self.secret
         self.audio.port = self.audio_port
@@ -503,20 +536,195 @@ class Panel(dialogue_gui.Panel):
         self.sync_audio()
         super().on()
 
-    def send(self, text):
+    def send(self, text, *, reaction_event_id=None):
         if self.closing or self.restarting or self.mode != "dialogue":
             return False
         if self.admitted is not None:
             self.turn = self.admitted
         else:
             self.turn = uuid.uuid4().hex
-            self.audio.control({"type": "turn", "turn": self.turn})
+            turn_frame = {"type": "turn", "turn": self.turn}
+            if isinstance(reaction_event_id, str) and reaction_event_id:
+                # REV2 (R2-1): explicit correlated ownership — the worker
+                # spares this reaction's in-flight admission across the
+                # establishment of its OWN speech turn.
+                turn_frame["reaction_event_id"] = reaction_event_id
+            self.audio.control(turn_frame)
         self.admitted = None
         ok = super().send(text)
-        if ok:
-            self.pending_turn = True
+        # AUDIT-FIX (F5): a successful send is NOT a pending generation.
+        # Local commands answer locally (notice/speech_enabled) and errors
+        # terminal; pending_turn now tracks the memory child's real
+        # generation lifecycle (phase "thinking" -> answer/error/stopped).
         self.sync_audio()
         return ok
+
+    # AUDIT-FIX (F2): while a PTT utterance is unresolved, queued reactions
+    # stay blocked; the expiry keeps a lost terminal stage from blocking
+    # reactions forever (F5 anti-pattern).
+    PTT_HOLD_MAX_S = 30.0
+
+    def game_event_decision(self, value):
+        """Return (ok, reason) for forwarding one game_event frame.
+
+        Full identity and freshness validation (AUDIT-FIX F2): the event must
+        carry a complete identity that matches the CURRENT GUI binding, a
+        parseable UTC timestamp within the documented age window, and the
+        panel must be idle: no unfinished generation, no admitted player
+        utterance, no unresolved PTT recording.
+        """
+        from martin_live.event_reactions import (
+            MAX_EVENT_AGE_S,
+            MAX_EVENT_FUTURE_SKEW_S,
+            event_age_seconds,
+        )
+
+        event = value.get("event") if isinstance(value, dict) else None
+        digest = value.get("digest") if isinstance(value, dict) else None
+        if not isinstance(event, dict) or not isinstance(digest, list):
+            return False, "malformed"
+        event_id = event.get("event_id")
+        event_type = event.get("type")
+        if (
+            not isinstance(event_id, str)
+            or not 1 <= len(event_id) <= 64
+            or not isinstance(event_type, str)
+            or not event_type
+            or not isinstance(event.get("details"), dict)
+        ):
+            return False, "invalid_identity"
+        binding = self.binding
+        if not isinstance(binding, dict):
+            return False, "unbound"
+        if (
+            event.get("world_uid") != binding.get("world_uid")
+            or str(event.get("session_epoch")) != str(binding.get("session_epoch"))
+            or event.get("companion_id") != binding.get("companion_id")
+        ):
+            return False, "identity_mismatch"
+        age = event_age_seconds(event.get("observed_at_utc"))
+        if age is None:
+            return False, "invalid_timestamp"
+        if not -MAX_EVENT_FUTURE_SKEW_S <= age <= MAX_EVENT_AGE_S:
+            return False, "expired"
+        # AUDIT-REREMEDIATION (R2): the capture epoch is enforced, not
+        # decorative. Missing/invalid provenance fails closed, and a frame
+        # captured before the last known cancellation (PTT/reconnect/rebind)
+        # stays invalid even inside the age window.
+        generation = value.get("capture_generation")
+        if type(generation) is not int or generation < 0:
+            return False, "invalid_capture_generation"
+        captured_age = event_age_seconds(value.get("captured_at_utc"))
+        if captured_age is None or captured_age > age + MAX_EVENT_FUTURE_SKEW_S:
+            return False, "invalid_capture_stamp"
+        if self.capture_floor is not None and generation < self.capture_floor:
+            return False, "stale_capture"
+        self.capture_floor = (
+            generation
+            if self.capture_floor is None
+            else max(self.capture_floor, generation)
+        )
+        if self.mode != "dialogue":
+            return False, "busy"
+        if self.pending_turn or self.admitted is not None:
+            return False, "turn_pending"
+        if self.voice_hold and time.monotonic() - self.voice_hold_at <= (
+            self.PTT_HOLD_MAX_S
+        ):
+            return False, "ptt_active"
+        return True, ""
+
+    def resolve_game_event(
+        self, event_id, capture_generation, *, outcome, delivered=None
+    ):
+        """AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1): delivery boundary feedback.
+
+        One ack per delivered reaction (the worker engine commits its sighting
+        and cooldown exactly once). REV2 (R2-2): every negative resolution is
+        TYPED — ``release`` (admission rejection / cancellation: no failed
+        attempt is spent, the sighting stays retryable) or ``failed`` (genuine
+        child/speech failure: counts against the bounded retry budget).
+        GROUPS-01 (G1): an ack carries the final approved group's
+        member/tier evidence (``delivered``) so only the DELIVERED
+        representation is committed, never the event's full original set.
+        """
+        if not isinstance(event_id, str) or not event_id:
+            return
+        if outcome == "delivered":
+            frame = {
+                "type": "game_event_ack",
+                "event_id": event_id,
+                "capture_generation": capture_generation,
+            }
+            if isinstance(delivered, list):
+                frame["delivered_members"] = delivered
+        else:
+            frame = {
+                "type": "game_event_nack",
+                "event_id": event_id,
+                "capture_generation": capture_generation,
+                "resolution": outcome,
+            }
+        self.audio.control(frame)
+
+    def forward_game_event(self, value):
+        ok, reason = self.game_event_decision(value)
+        if not ok:
+            self.write("Событие не передано: " + reason)
+            event = value.get("event") if isinstance(value, dict) else None
+            if isinstance(event, dict):
+                # R2-2: admission rejection RELEASES (no failed attempt) —
+                # a busy GUI must never exhaust the warning budget.
+                self.resolve_game_event(
+                    event.get("event_id"),
+                    value.get("capture_generation"),
+                    outcome="release",
+                )
+            return False
+        event = value["event"]
+        # AUDIT-FIX (F2): event identity rides with the digest into the
+        # memory child, which revalidates it against its own snapshot.
+        payload = {
+            "type": event["type"],
+            "details": event["details"],
+            "digest": value["digest"],
+            "event_id": event["event_id"],
+            "observed_at_utc": event["observed_at_utc"],
+            "world_uid": event["world_uid"],
+            "session_epoch": event["session_epoch"],
+            "companion_id": event["companion_id"],
+            # AUDIT-REREMEDIATION (R2/R3): provenance and correlation ride
+            # end to end; the child revalidates them and echoes the
+            # correlation token back with its speech request.
+            "capture_generation": value["capture_generation"],
+            "captured_at_utc": value["captured_at_utc"],
+            "correlation": event["event_id"],
+        }
+        rendered = value.get("rendered")
+        if isinstance(rendered, str) and 1 <= len(rendered) <= 400:
+            # Deterministic TARGET_ACQUIRED line: the child validates the
+            # identity and echoes it without any model generation.
+            payload["rendered"] = rendered
+        self.write("Событие: " + str(event["type"]))
+        if self.send(
+            "/react " + json.dumps(payload, ensure_ascii=True, separators=(",", ":")),
+            reaction_event_id=event["event_id"],
+        ):
+            # /react does start a generation: arm the fence immediately so
+            # the send -> "thinking" window cannot queue a second reaction.
+            self.react_turn = self.turn
+            self.react_correlation = event["event_id"]
+            self.react_generation = value.get("capture_generation")
+            self.speech_turn = None
+            self.speech_correlation = None
+            self.pending_turn = True
+            return True
+        self.resolve_game_event(
+            event.get("event_id"),
+            value.get("capture_generation"),
+            outcome="release",
+        )
+        return False
 
     def handle(self, source, kind, value):
         if isinstance(source, tuple) and source and source[0] == "audio":
@@ -549,7 +757,53 @@ class Panel(dialogue_gui.Panel):
             source == "memory" or isinstance(source, tuple) and source[0] == "memory"
         )
         if is_memory and kind == "answer":
+            # An answer is the terminal event of the running generation:
+            # the fence drops regardless of which turn it belongs to; a
+            # follow-up queued turn re-arms it via its "thinking" phase.
             self.pending_turn = False
+            if self.react_turn is not None and self.react_turn != self.turn:
+                # AUDIT-FIX (F2) + AUDIT-REREMEDIATION (R3): an answer to a
+                # reaction whose turn was superseded is never shown, and the
+                # dead marker also kills its later speech_request: obsolete
+                # text can never acquire a newer turn's authorization.
+                # AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1): canceled reaction ->
+                # typed release, so the sighting is not consumed by an output
+                # that never reached the user (and no failed attempt is
+                # spent: the cancel was not a delivery failure).
+                self.resolve_game_event(
+                    self.react_correlation,
+                    self.react_generation,
+                    outcome="release",
+                )
+                self.react_turn = None
+                self.react_correlation = None
+                self.react_generation = None
+                self.speech_turn = ""
+                self.speech_correlation = None
+                self.write("Реакция отменена: новый ввод.")
+                return
+            # AUDIT-REREMEDIATION (R3): freeze the ORIGINATING turn and the
+            # correlation token for this generation's speech phase.
+            self.speech_turn = (
+                self.react_turn if self.react_turn is not None else self.turn
+            )
+            self.speech_correlation = self.react_correlation
+            self.speech_generation = self.react_generation
+            self.react_turn = None
+            self.react_correlation = None
+        if is_memory and kind == "phase" and value == "thinking":
+            # AUDIT-FIX (F5): an actual unfinished generation starts here,
+            # not at every local command submission.
+            self.pending_turn = True
+            self.speech_turn = None
+            self.speech_correlation = None
+        if is_memory and kind == "prompt":
+            # AUDIT-FIX (F5): the child reached its next input boundary — no
+            # generation can still be running, even if a local command
+            # answered without ever producing an answer event.
+            self.pending_turn = False
+            self.speech_turn = None
+            self.speech_correlation = None
         if is_memory and kind == "turn_stage_metrics":
             self.write("Стадии диалога, мс: " + str(value))
             return
@@ -572,24 +826,100 @@ class Panel(dialogue_gui.Panel):
             self.last_status = None
             self.sync_audio()
             return
+        if is_memory and kind == "speech_outcome":
+            # AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1): explicit terminal outcome
+            # of one speak() call. Approved-but-not-spoken outcomes (speech
+            # disabled / explicit skip) count as presentation delivery; every
+            # rejection/cancellation resolves the reaction negatively so the
+            # warning is never silently consumed.
+            correlation = value.get("correlation")
+            if not isinstance(correlation, str) or not correlation:
+                return
+            outcome = (
+                "delivered"
+                if value.get("result") in {"disabled", "skipped"}
+                else "failed"
+            )
+            generation = (
+                self.speech_generation
+                if correlation == self.speech_correlation
+                else None
+            )
+            self.resolve_game_event(
+                correlation,
+                generation,
+                outcome=outcome,
+                delivered=value.get("delivered"),
+            )
+            return
         if is_memory and kind == "speech_request":
-            if value.get("session") == self.binding and self.turn is not None:
-                self.audio.control(
-                    {
-                        "type": "speak",
-                        "text": value["text"],
-                        "turn": self.turn,
-                        "session": self.binding,
-                    }
+            # AUDIT-REREMEDIATION (R3): the speech frame is validated
+            # against the correlation token and stamped with the ORIGINATING
+            # turn frozen at answer time. It is never relabeled with the
+            # mutable current turn, so an obsolete reaction's text cannot
+            # borrow a newer turn's authorization. A frame with no token
+            # falls back to the current turn only when no answer of a newer
+            # generation has been displayed and nothing superseded it
+            # (legacy non-react producers).
+            correlation = value.get("correlation")
+            if correlation is not None and correlation != self.speech_correlation:
+                self.write("Реплика не озвучена: устаревшая реакция.")
+                # The stale reaction's output was rejected at the speech
+                # boundary (F1): resolve it negatively, never as delivered.
+                self.resolve_game_event(
+                    correlation, value.get("capture_generation"), outcome="failed"
                 )
+                return
+            turn = self.speech_turn if self.speech_turn is not None else self.turn
+            generation = self.speech_generation
+            self.speech_turn = None
+            self.speech_correlation = None
+            if not turn or value.get("session") != self.binding:
+                self.resolve_game_event(correlation, generation, outcome="failed")
+                return
+            self.audio.control(
+                {
+                    "type": "speak",
+                    "text": value["text"],
+                    "turn": turn,
+                    "session": self.binding,
+                }
+            )
+            # F1: the outgoing speak frame IS the documented delivery
+            # boundary; exactly one ack per reaction request. G1: the ack
+            # carries the final approved group representation.
+            self.resolve_game_event(
+                correlation,
+                generation,
+                outcome="delivered",
+                delivered=value.get("delivered"),
+            )
             return
         if is_memory and kind in {"error", "stopped"}:
+            # AUDIT-FIX (F5): terminal paths release the generation fence, so
+            # an errored turn can never block reactions permanently.
+            # AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1): a child error rejects the
+            # reaction output — nack before the markers are cleared.
+            self.resolve_game_event(
+                self.react_correlation, self.react_generation, outcome="failed"
+            )
+            self.pending_turn = False
+            self.react_turn = None
+            self.react_correlation = None
+            self.react_generation = None
+            self.voice_hold = False
+            self.speech_turn = ""
+            self.speech_correlation = None
             self.audio.control({"type": "cancel"})
         if source == "audio":
             if kind == "voice":
                 stage = value.get("stage")
                 if stage == "worker_ready":
                     self.audio_ready = True
+                    # AUDIT-REREMEDIATION (R2): a new audio process restarts
+                    # its generation counter; the floor re-primes from its
+                    # first provenance-carrying frame.
+                    self.capture_floor = None
                     self.last_status = None
                     self.sync_audio()
                 if stage == "sound_test_done":
@@ -614,36 +944,54 @@ class Panel(dialogue_gui.Panel):
                 if stage == "recording_started":
                     self.write("PTT: запись начата.")
                     self.turn = None
+                    # AUDIT-FIX (F2): a queued game_event must not slip into
+                    # generation while this PTT turn is unresolved.
+                    self.voice_hold = True
+                    self.voice_hold_at = time.monotonic()
+                    # AUDIT-REREMEDIATION (R2): permanent invalidation —
+                    # everything captured before this PTT epoch stays
+                    # inadmissible even after the temporary hold clears.
+                    generation = value.get("capture_generation")
+                    if type(generation) is int and generation >= 0:
+                        self.capture_floor = (
+                            generation
+                            if self.capture_floor is None
+                            else max(self.capture_floor, generation)
+                        )
+                if stage == "capture_epoch":
+                    # AUDIT-REREMEDIATION (R2): worker-side cancellation
+                    # (reconnect, rebind, turn, cancel) advanced the epoch.
+                    generation = value.get("capture_generation")
+                    if type(generation) is int and generation >= 0:
+                        self.capture_floor = (
+                            generation
+                            if self.capture_floor is None
+                            else max(self.capture_floor, generation)
+                        )
+                if stage == "reaction_error":
+                    # AUDIT-REREMEDIATION (R1): bounded reaction diagnostics.
+                    self.write(
+                        "Событийные реакции приостановлены: " + str(value.get("reason"))
+                    )
                 if stage == "recorded":
                     self.write("PTT: запись завершена; ожидаю распознавание.")
                 if stage == "speech":
                     super().handle("memory", "speech", value.get("value"))
                 elif stage == "dialogue":
                     self.admitted = value["utterance"]
+                    self.voice_hold = False
                     self.send(value["text"])
                 elif stage == "game_event":
-                    # TASK-2: contextual reaction. Never preempt a pending
-                    # player turn; dropped reactions are fine (cooldowns).
-                    event, digest = value.get("event"), value.get("digest")
-                    if (
-                        isinstance(event, dict)
-                        and isinstance(digest, list)
-                        and not getattr(self, "pending_turn", False)
-                        and self.admitted is None
-                    ):
-                        self.write("Событие: " + str(event.get("type")))
-                        self.send(
-                            "/react "
-                            + json.dumps(
-                                {
-                                    "type": event.get("type"),
-                                    "details": event.get("details") or {},
-                                    "digest": digest,
-                                },
-                                ensure_ascii=True,
-                            )
-                        )
+                    # TASK-2: contextual reaction. AUDIT-FIX (F2/F5): full
+                    # identity/freshness validation before forwarding; an
+                    # event queued before a PTT start or a pending turn is
+                    # dropped (cooldowns make drops harmless).
+                    self.forward_game_event(value)
                 elif stage == "route":
+                    if value.get("route") != "dialogue_candidate":
+                        # dialogue_candidate keeps the hold until the
+                        # "dialogue" stage admits the utterance.
+                        self.voice_hold = False
                     if value.get("route") in {"blocked", "rejected"}:
                         self.say(
                             "Система",
@@ -771,8 +1119,15 @@ class Panel(dialogue_gui.Panel):
                     "recorded",
                     "recognition_empty",
                     "recognition_failed",
+                    "recording_error",
                     "stt_quality",
                 }:
+                    if stage in {
+                        "recognition_empty",
+                        "recognition_failed",
+                        "recording_error",
+                    }:
+                        self.voice_hold = False
                     super().handle(self.generation, "voice", value)
             elif kind == "stt_ready":
                 self.stt_state = "ready"
@@ -805,6 +1160,15 @@ class Panel(dialogue_gui.Panel):
             self.sync_audio()
 
     def reconnect(self):
+        # AUDIT-FIX (F5): a reconnect is a generation boundary; stale
+        # generation fences must not survive it.
+        self.pending_turn = False
+        self.react_turn = None
+        self.voice_hold = False
+        # AUDIT-REREMEDIATION (R3): speech correlation dies with the turn.
+        self.react_correlation = None
+        self.speech_turn = None
+        self.speech_correlation = None
         if self.audio.closed.is_set() or self.speech_state == "error":
             self.restart_audio = True
             self.audio.shutdown(expected=True)

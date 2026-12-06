@@ -206,7 +206,7 @@ class MemoryDialogue(PersistentDialogue):
                     ):
                         raise HomeError("foreign_reflection_participants")
 
-    def ask(self, text):
+    def ask(self, text, *, event_digest=None):
         if isinstance(text, str):
             reject_known_secrets(text)
         path = self.home / "adapter/reflection-v1.json"
@@ -216,9 +216,9 @@ class MemoryDialogue(PersistentDialogue):
             "unknown",
         }:
             raise HomeError("reflection_unresolved_use_status")
-        return super().ask(text)
+        return super().ask(text, event_digest=event_digest)
 
-    def _ask(self, text):
+    def _ask(self, text, event_digest=None):
         # Preserve a verified pre-request snapshot before the engine can mutate it.
         state = self._timed("snapshot_registry_read", self.load)
         # Quarantine is a known rejection, not an unknown outcome: explain
@@ -231,7 +231,7 @@ class MemoryDialogue(PersistentDialogue):
         self._timed("snapshot_context", self.current)
         self._timed("snapshot_scene", self.verify_scene, state)
         self._timed("checkpoint_before", self.checkpoint.capture)
-        answer = super()._ask(text)
+        answer = super()._ask(text, event_digest)
         # Back up the confirmed turn before showing it.
         self._timed("checkpoint_after", self.checkpoint.capture)
         return answer

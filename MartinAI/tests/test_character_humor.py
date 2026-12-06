@@ -137,7 +137,7 @@ def test_factual_answers_bypass_humor_settings_and_examples(session, monkeypatch
     load = Mock(side_effect=AssertionError("No humor in factual path"))
     monkeypatch.setattr(humor, "load", load)
     answer = d.ask("Мартин, сколько у тебя здоровья")
-    assert "37.5 из 100" in answer
+    assert answer == "Здоровье 38 из 100"
     load.assert_not_called()
     assert not any(c[1].endswith("/generate") for c in d.chasm.calls)
 

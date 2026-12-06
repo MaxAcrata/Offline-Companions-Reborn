@@ -712,10 +712,19 @@ def test_sensitive_content_still_quarantines_scene(dialogue):
 
 
 def test_react_rides_event_digest_in_extra_context(dialogue):
+    from datetime import UTC, datetime
+
     dialogue.connect()
     dialogue.chasm.reply = _reply("Похоже, отбились. Передохнём.")
     digest = [{"type": "COMBAT_ENDED", "age_s": 4.0, "details": {}}]
-    answer = dialogue.react("COMBAT_ENDED", digest=digest)
+    event = {
+        "event_id": "e-1",
+        "observed_at_utc": datetime.now(UTC).isoformat(),
+        "world_uid": "world",
+        "session_epoch": 7,
+        "companion_id": "npc-id",
+    }
+    answer = dialogue.react("COMBAT_ENDED", digest=digest, event=event)
     assert answer == "Похоже, отбились. Передохнём."
     generate = [c for c in dialogue.chasm.calls if c[1].endswith("/generate")][-1]
     body = generate[2]
@@ -729,3 +738,133 @@ def test_react_rejects_unknown_event_type(dialogue):
     dialogue.connect()
     with pytest.raises(HomeError, match="invalid_input"):
         dialogue.react("MADE_UP_EVENT")
+
+
+# --- CONTEXT-02: real serialized LLM request ---------------------------------
+
+
+def _context_snapshot(dialogue, *, player, companion_biome, perception_obs):
+    """Validated snapshot_facts tuple for the fixture identity."""
+    from martin_ai.chasm_text import snapshot_facts
+
+    stamp, _context, _facts, _telemetry = dialogue.bridge.current_details()
+    world, epoch, cid = stamp
+    observed = datetime.now(UTC).isoformat()
+    header = {
+        "api_version": "1",
+        "bridge_version": "0.2.0-a",
+        "transport": "ready",
+        "game_session": "active",
+        "session_epoch": epoch,
+        "world_uid": world,
+        "perception_contract": "a15_v1",
+    }
+    companion = {
+        "alive": True,
+        "name": "Martin",
+        "health": 88,
+        "max_health": 100,
+        "mode_code": 1,
+        "mode_name": "GatherWood",
+        "position": {"x": 1, "y": 2, "z": 3},
+        "distance_to_player_m": 8.2,
+        "biome": companion_biome,
+        "perception": {
+            "status": "available",
+            "reason": None,
+            "observer_companion_id": cid,
+            "world_uid": world,
+            "session_epoch": epoch,
+            "observed_at_utc": observed,
+            "scan_radius_m": 50,
+            "truncated": False,
+            "method": "bounded_character_scan+los_v1",
+            "observations": perception_obs,
+        },
+    }
+    state = {
+        "api_version": "1",
+        "game_session": "active",
+        "stale": False,
+        "observed_at_utc": observed,
+        "world_uid": world,
+        "session_epoch": epoch,
+        "binding": {"status": "bound", "companion_id": cid},
+        "player": player,
+        "companion": companion,
+    }
+    return snapshot_facts(header, state)
+
+
+def _observation(oid="obs-1", species="greydwarf", hostile=True):
+    return {
+        "id": oid,
+        "species_code": species,
+        "alive": True,
+        "visible": True,
+        "hostile": hostile,
+        "distance_m": 15.0,
+        "dx": 9.0,
+        "dz": 12.0,
+        "raw_level": 2,
+        "health": 40.0,
+        "max_health": 40.0,
+        "alerted": None,
+    }
+
+
+def _llm_snapshot_from_request(body):
+    marker = "CURRENT_SNAPSHOT="
+    context = body["extraContext"]
+    start = context.rindex(marker) + len(marker)
+    # The snapshot JSON is followed by the persona/style blocks, so decode
+    # just the object and leave the trailing prose untouched.
+    value, _end = json.JSONDecoder().raw_decode(context, start)
+    return value
+
+
+def test_generate_body_carries_player_biome_and_perception(dialogue):
+    dialogue.bridge.current_details.return_value = _context_snapshot(
+        dialogue,
+        player={"health": 55, "max_health": 100, "biome": "Swamp"},
+        companion_biome="BlackForest",
+        perception_obs=[_observation()],
+    )
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("Тут неспокойно. Держись рядом.")
+    assert dialogue.ask("Что вокруг?") == "Тут неспокойно. Держись рядом."
+
+    generate = [c for c in dialogue.chasm.calls if c[1].endswith("/generate")][-1]
+    body = generate[2]
+    payload = _llm_snapshot_from_request(body)
+    # Player and Martin keep their own health and biome in the real request.
+    assert payload["player"]["health"] == 55.0
+    assert payload["player"]["health_state"] == "lightly_wounded"
+    assert payload["player"]["biome"] == "Swamp"
+    assert payload["martin"]["health"] == 88.0
+    assert payload["martin"]["biome"] == "BlackForest"
+    # Validated perception is present as evidence for dialogue generation.
+    assert payload["perception"]["status"] == "available"
+    assert payload["perception"]["enemies"] == [
+        {"species_code": "greydwarf", "distance_m": 15.0, "stars": 1}
+    ]
+    assert body["actionBookScopes"] == []
+
+
+def test_generate_body_never_carries_unconfirmed_enemies(dialogue):
+    dialogue.bridge.current_details.return_value = _context_snapshot(
+        dialogue,
+        player={"health": 55, "max_health": 100, "biome": "Meadows"},
+        companion_biome="Meadows",
+        perception_obs=[_observation(species="greyling", hostile=False)],
+    )
+    dialogue.connect()
+    dialogue.chasm.reply = _reply("Поблизости никого не видно.")
+    dialogue.ask("Есть враги?")
+
+    generate = [c for c in dialogue.chasm.calls if c[1].endswith("/generate")][-1]
+    payload = _llm_snapshot_from_request(generate[2])
+    assert payload["perception"]["enemies"] == []
+    # A non-hostile observation is not confirmed evidence: the species must not
+    # appear anywhere in the request, so the model cannot report it as an enemy.
+    assert "greyling" not in generate[2]["extraContext"]

@@ -38,10 +38,14 @@ from .voice_dialogue import (
     VoiceAdmission,
     microphone_identity,
     probe_devices,
+    release_owned_child,
     resolve_index,
 )
 
 PROJECT = Path(__file__).resolve().parents[1]
+# STAGE-A: bounded wait for owned child reader threads on shutdown, with a
+# margin over the child exit+kill grace in voice_dialogue.release_owned_child.
+GUI_CHILD_JOIN_S = 12.0
 
 
 class Panel:
@@ -1178,8 +1182,14 @@ def main():
             finally:
                 panel.close()
                 for process in (panel.voice, panel.memory):
+                    # STAGE-A: bounded join + synchronous guaranteed release,
+                    # so the GUI never becomes a zombie holding the mic/PTT
+                    # hook and single-instance guard after the window closes.
                     if process.thread is not None:
-                        process.thread.join()
+                        process.thread.join(GUI_CHILD_JOIN_S)
+                    child = getattr(process, "process", None)
+                    if child is not None:
+                        release_owned_child(child)
         return 0
     except (HomeError, OSError, ValueError):
         if root is None:

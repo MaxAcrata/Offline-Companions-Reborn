@@ -198,7 +198,7 @@ def test_reported_health_wording_uses_snapshot_without_generation(
 ):
     # Existing verified Bridge fixture; no real HTTP or model.
     d, _ = verified_session
-    assert "37.5 из 100" in d.ask(phrase)
+    assert d.ask(phrase) == "Здоровье 38 из 100"
     assert not any(c[1].endswith("/generate") for c in d.chasm.calls)
 
 

@@ -35,7 +35,7 @@ namespace MartinBridge.Http
         private SessionStamp _session = new SessionStamp(0, 0, false);
         private bool _snapshotKnown;
         private double _published = double.NegativeInfinity;
-        private string _state = "{\"api_version\":\"1\",\"observed_at_utc\":null,\"game_session\":\"none\",\"session_epoch\":0,\"world_uid\":null,\"binding\":{\"status\":\"unbound\",\"reason\":\"no_snapshot\",\"companion_id\":null},\"companion\":null}";
+        private string _state = "{\"api_version\":\"1\",\"observed_at_utc\":null,\"game_session\":\"none\",\"session_epoch\":0,\"world_uid\":null,\"binding\":{\"status\":\"unbound\",\"reason\":\"no_snapshot\",\"companion_id\":null},\"player\":null,\"companion\":null}";
         public HttpCommandStore(int capacity = 16, Func<double> clock = null, Func<DateTime> utc = null)
         {
             if (capacity < 1 || capacity > 16) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -59,7 +59,9 @@ namespace MartinBridge.Http
         {
             lock (_sync) return new ApiReply(200, JsonCodec.Encode(JsonCodec.Map("api_version", "1", "bridge_version", version,
                 "transport", _stopped ? "stopped" : "ready", "game_session", _session.Active ? "active" : "none",
-                "session_epoch", _session.Epoch, "world_uid", _session.Active ? _session.World.ToString(CultureInfo.InvariantCulture) : null)));
+                "session_epoch", _session.Epoch, "world_uid", _session.Active ? _session.World.ToString(CultureInfo.InvariantCulture) : null,
+                // Explicit capability: the build emits companion.perception in this contract.
+                "perception_contract", PerceptionValues.Contract)));
         }
         public ApiReply State()
         {

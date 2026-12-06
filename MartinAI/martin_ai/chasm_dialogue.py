@@ -12,7 +12,13 @@ from . import character_humor, factual_queries, persona_context, persona_example
 from .chasm_dialogue_transport import BASE, CHAT, presence
 from .chasm_memory_policy import HomeError, Identity, read_json
 from .chasm_memory_store import MemoryHomes, atomic_json, card_character_version
-from .persona_speech import Decision, RejectedTurnTracker, evidence_from_facts, process_reply
+from .persona_speech import (
+    Decision,
+    RejectedTurnTracker,
+    approved_deterministic_result,
+    evidence_from_facts,
+    process_reply,
+)
 from .turn_timing import StageTimer
 
 
@@ -32,6 +38,20 @@ class PersistentDialogue:
         self._rejected_tracker = RejectedTurnTracker()
         self._recent_example_ids: list[str] = []
         self.last_speech_result = None
+        # AUDIT-REREMEDIATION (R2): monotonic capture-epoch floor per session
+        # identity; a frame whose provenance generation went DOWN relative
+        # to this identity is an out-of-order/obsolete capture.
+        self._capture_floor = None
+        # AUDIT-REREMEDIATION (R3): correlation token of the generation whose
+        # speech request is about to leave this child.
+        self.last_speech_correlation = None
+        # AUDIT-REREMEDIATION (R7): normalized target name a deterministic
+        # warning was generated for; rechecked by the speech proxy.
+        self.target_warning_guard = None
+        # MARTIN-PERCEPTION-AUDIO-01 (Stage B): {"id", "species_code"} of the
+        # spotted enemy a deterministic warning was generated for; rechecked
+        # by the speech proxy against fresh perception.
+        self.enemy_warning_guard = None
 
     def validate_home(self):
         self.homes.inspect(self.identity)
@@ -217,6 +237,11 @@ class PersistentDialogue:
         self.last_answer_source = "model"
         # Turn-bound speech outcome: never expose a previous turn's result.
         self.last_speech_result = None
+        # AUDIT-REREMEDIATION (R3): a new input boundary clears the previous
+        # generation's speech correlation and any pending target guard.
+        self.last_speech_correlation = None
+        self.target_warning_guard = None
+        self.enemy_warning_guard = None
         try:
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
                 raise HomeError("invalid_input")
@@ -238,18 +263,294 @@ class PersistentDialogue:
         timer = getattr(self, "_stage_timer", None)
         return action(*args) if timer is None else timer.call(stage, action, *args)
 
-    def react(self, event_type: str, details: dict | None = None, *, digest: list | None = None):
+    def validate_event(self, event: dict | None) -> tuple:
+        """AUDIT-FIX (F2): origin validation of one event against live data.
+
+        Returns the expected identity tuple; raises HomeError for an
+        invalid/foreign/expired event BEFORE it can influence generation or
+        speech. Shared by the LLM reaction path and the deterministic
+        TARGET_ACQUIRED echo.
+
+        AUDIT-REREMEDIATION (R2): the capture epoch is enforced, not
+        decorative — when the frame carries capture provenance it must be
+        complete and sane (int generation, parseable UTC capture stamp not
+        earlier than the observation), and for one session identity the
+        generation never decreases: an out-of-order/obsolete capture is
+        rejected here too, independently of the GUI.
+        """
+        from martin_live.event_reactions import (
+            MAX_EVENT_AGE_S,
+            MAX_EVENT_FUTURE_SKEW_S,
+            event_age_seconds,
+        )
+
+        if not isinstance(event, dict) or not isinstance(event.get("event_id"), str):
+            raise HomeError("invalid_input")
+        age = event_age_seconds(event.get("observed_at_utc"))
+        if age is None or not -MAX_EVENT_FUTURE_SKEW_S <= age <= MAX_EVENT_AGE_S:
+            raise HomeError("event_expired")
+        captured = event.get("captured_at_utc")
+        generation = event.get("capture_generation")
+        if captured is not None or generation is not None:
+            if type(generation) is not int or generation < 0:
+                raise HomeError("invalid_capture_generation")
+            captured_age = event_age_seconds(captured)
+            if captured_age is None or captured_age > age + MAX_EVENT_FUTURE_SKEW_S:
+                raise HomeError("invalid_capture_stamp")
+        stamp, _ = self.current()
+        expected = tuple(str(part) for part in stamp[:3])
+        given = (
+            str(event.get("world_uid")),
+            str(event.get("session_epoch")),
+            str(event.get("companion_id")),
+        )
+        if given != expected:
+            raise HomeError("event_identity_mismatch")
+        if generation is not None:
+            floor = self._capture_floor
+            if floor is not None and floor[0] == given and generation < floor[1]:
+                raise HomeError("stale_capture")
+            self._capture_floor = (
+                (given, generation)
+                if floor is None or floor[0] != given
+                else (given, max(floor[1], generation))
+            )
+        return expected
+
+    @staticmethod
+    def _combat_view(facts: dict | None) -> dict:
+        telemetry = (facts or {}).get("telemetry")
+        combat = telemetry.get("combat") if isinstance(telemetry, dict) else None
+        return combat if isinstance(combat, dict) else {}
+
+    def react_rendered(self, event: dict, details: dict | None, *, correlation=None):
+        """AUDIT-REREMEDIATION (R7): a deterministic event warning (TARGET_
+        ACQUIRED or ENEMY_SPOTTED), REGENERATED from this child's fresh
+        validated snapshot.
+
+        The producer's text is never echoed: the event only testifies that a
+        transition happened; the present-tense claim must come from current
+        telemetry/perception. The available target name (or the spotted
+        instance) must match the event, and state is rechecked AFTER the
+        pre-check, immediately before the answer can reach display and
+        speech.
+        """
+        from martin_live.event_reactions import (
+            ENEMY_SPOTTED,
+            MAX_EVENT_AGE_S,
+            MAX_EVENT_FUTURE_SKEW_S,
+            TARGET_ACQUIRED,
+            event_age_seconds,
+        )
+
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == ENEMY_SPOTTED:
+            render = self._render_enemy_warning
+        elif kind in (None, TARGET_ACQUIRED):
+            # Legacy callers omit the type; the target warning is the default.
+            render = self._render_target_warning
+        else:
+            raise HomeError("invalid_input")
+        expected = self.validate_event(event)
+        self.target_warning_guard = None
+        self.enemy_warning_guard = None
+        self.last_speech_correlation = correlation
+        details = details if isinstance(details, dict) else {}
+        line = render(event, details)
+        # Post-check (mirrors react()): identity, age and the live target /
+        # spotted enemy must ALL still hold before this line can be displayed
+        # or spoken.
+        age_after = event_age_seconds(event.get("observed_at_utc"))
+        if age_after is None or not -MAX_EVENT_FUTURE_SKEW_S <= age_after <= (
+            MAX_EVENT_AGE_S
+        ):
+            self.target_warning_guard = None
+            self.enemy_warning_guard = None
+            raise HomeError("event_expired")
+        if tuple(str(part) for part in self.current()[0][:3]) != expected:
+            self.target_warning_guard = None
+            self.enemy_warning_guard = None
+            raise HomeError("event_identity_mismatch")
+        # The FRESHEST regeneration is what ships (GROUPS-01): a group count
+        # that shrank between the first render and this post-check can never
+        # be spoken.
+        line = render(event, details)
+        # AUDIT-REREREVIEW (S1): the regenerated warning is validated
+        # deterministic content; bind its approved speech outcome to it.
+        # ROUND 3 (T1): a dynamic name can still carry raw sensitive
+        # content — then neither the raw line nor its speech may leave:
+        # the safe notice replaces it and the speech guard stays cleared.
+        result = approved_deterministic_result(line)
+        if result.decision == Decision.REJECTED_SENSITIVE:
+            self.target_warning_guard = None
+            self.enemy_warning_guard = None
+            self.last_speech_result = result
+            return result.display
+        self.last_speech_result = result
+        return line
+
+    def _render_target_warning(self, event: dict, details: dict) -> str:
+        from . import creatures
+
+        combat = self._combat_view(
+            self.verified_details[1] if self.verified_details else None
+        )
+        if combat.get("has_target") is not True:
+            raise HomeError("event_target_lost")
+        fresh = combat.get("target_name")
+        if not isinstance(fresh, str) or not fresh.strip():
+            raise HomeError("event_target_lost")
+        want = details.get("target_name")
+
+        def norm(value):
+            return value.strip().casefold().replace("ё", "е")
+
+        if not isinstance(want, str) or not want.strip() or norm(want) != norm(fresh):
+            raise HomeError("event_target_mismatch")
+        entry = creatures.identify_by_name(fresh)
+        if entry is None:
+            raise HomeError("event_target_unknown_species")
+        species_id = details.get("species_id")
+        if isinstance(species_id, str) and species_id != entry.species_id:
+            raise HomeError("event_target_mismatch")
+        line = creatures.describe_target(
+            {"has_target": True, "target_name": fresh}, species=entry
+        )
+        if not isinstance(line, str) or not 1 <= len(line) <= 400:
+            raise HomeError("invalid_rendered_line")
+        self.target_warning_guard = norm(fresh)
+        return line
+
+    def _render_enemy_warning(self, event: dict, details: dict) -> str:
+        """Regenerate the ENEMY_SPOTTED GROUP line from THIS child's fresh
+        perception summary (MARTIN-PERCEPTION-GROUPS-01).
+
+        The producer's text is never echoed. The claimed group is re-derived
+        from the child's OWN fresh snapshot: the spoken count is the number
+        of currently confirmed same-species enemies in scope (a shrunk group
+        is regenerated smaller; none left means the claim is obsolete). Never
+        say two if only one remains confirmed; partial coverage keeps the
+        lower-bound wording.
+        """
+        from martin_live import perception as perception_contract
+
+        species_code = details.get("species_code")
+        if not isinstance(species_code, str) or not species_code:
+            raise HomeError("event_enemy_mismatch")
+        entry = perception_contract.species_entry(species_code)
+        if entry is None:
+            raise HomeError("event_enemy_unknown_species")
+        species_id = details.get("species_id")
+        if isinstance(species_id, str) and species_id != entry.species_id:
+            raise HomeError("event_enemy_mismatch")
+        facts = self.verified_details[1] if self.verified_details else None
+        enemies = (facts or {}).get("perception_enemies")
+        status = (facts or {}).get("perception_status")
+        if not isinstance(enemies, list):
+            raise HomeError("event_enemy_lost")
+        groups = perception_contract.enemy_groups(enemies)
+        match = [g for g in groups if g["species_id"] == entry.species_id]
+        count = match[0]["count"] if match else 0
+        if count < 1:
+            raise HomeError("event_enemy_lost")
+        line = perception_contract.group_warning_text(
+            species_code, count, lower_bound=status == "partial"
+        )
+        if not isinstance(line, str) or not 1 <= len(line) <= 400:
+            raise HomeError("invalid_rendered_line")
+        # GROUPS-01 audit G1: the guard carries the DELIVERED representation—
+        # the members that actually support the final line, with tier
+        # evidence: the event's admitted tier where the member was claimed,
+        # else the fresh summary tier; never mutable tracker state. The ack
+        # commits exactly this, so a member the regenerated line dropped is
+        # never marked delivered. G1/G3: the claimed coverage rides along.
+        member_ids = list(match[0]["instance_ids"])
+        event_tiers = {
+            m.get("id"): m.get("stars")
+            for m in (details.get("members") or [])
+            if isinstance(m, dict) and isinstance(m.get("id"), str)
+        }
+        fresh_tiers = {
+            row.get("id"): row.get("stars")
+            for row in enemies
+            if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
+        delivered = []
+        for oid in member_ids:
+            tier = event_tiers.get(oid)
+            if type(tier) is not int:
+                tier = fresh_tiers.get(oid)
+            delivered.append({"id": oid, "stars": tier if type(tier) is int else None})
+        self.enemy_warning_guard = {
+            "species_id": entry.species_id,
+            "count": count,
+            "lower_bound": status == "partial",
+            "members": delivered,
+        }
+        return line
+
+    def react(
+        self,
+        event_type: str,
+        details: dict | None = None,
+        *,
+        digest: list | None = None,
+        event: dict | None = None,
+        correlation: str | None = None,
+    ):
         """TASK-2: one short contextual line about an observed game event.
 
         Same generation path, fences and output guard as a player turn; the
         event digest rides extraContext, never the player-message channel.
+
+        AUDIT-FIX (F2): ``event`` carries the producer-side identity
+        (event_id, observed_at_utc, world_uid, session_epoch, companion_id).
+        Origin, timestamp and age are verified against this child's live
+        validated snapshot BEFORE generation and re-verified AFTER it, so a
+        delayed event cannot be presented as current evidence after a
+        rebind, reconnect or session change.
+
+        AUDIT-REREMEDIATION (R3): ``correlation`` is the GUI token of this
+        request; it is echoed back with the speech request so the GUI can
+        validate the speech phase against the ORIGINATING turn instead of
+        relabeling it with whatever turn happens to be current.
         """
-        from martin_live.event_reactions import EVENT_TYPES, event_summary
+        from martin_live.event_reactions import (
+            EVENT_TYPES,
+            MAX_EVENT_AGE_S,
+            MAX_EVENT_FUTURE_SKEW_S,
+            event_age_seconds,
+            event_summary,
+        )
 
         if event_type not in EVENT_TYPES:
             raise HomeError("invalid_input")
-        text = "[Событие] " + event_summary(event_type, details) + " Отреагируй одной короткой репликой."
-        return self.ask(text, event_digest=digest)
+        if correlation is not None and (
+            not isinstance(correlation, str) or not 1 <= len(correlation) <= 128
+        ):
+            raise HomeError("invalid_input")
+        expected = self.validate_event(event)
+        self.last_speech_correlation = correlation
+        text = (
+            "[Событие] "
+            + event_summary(event_type, details)
+            + " Отреагируй одной короткой репликой."
+        )
+        answer = self.ask(text, event_digest=digest)
+        # ask() clears the boundary token for a new input; this generation
+        # owns it again for the speech phase that follows.
+        self.last_speech_correlation = correlation
+        # Post-generation re-check before the answer can reach speech:
+        # identity must still match and the event must still be inside the
+        # documented age window (generation time is bounded by the turn).
+        age_after = event_age_seconds(event.get("observed_at_utc"))
+        if age_after is None or not -MAX_EVENT_FUTURE_SKEW_S <= age_after <= (
+            MAX_EVENT_AGE_S
+        ):
+            raise HomeError("event_expired")
+        if tuple(str(part) for part in self.current()[0][:3]) != expected:
+            raise HomeError("event_identity_mismatch")
+        return answer
 
     def _factual_answer(self, intent):
         # No pending turn, checkpoint, journal or confirmed-fact write. Unknown
@@ -268,7 +569,19 @@ class PersistentDialogue:
             raise HomeError("new_epoch_choose_continue_or_new_conversation")
         if self._timed("post_context", PersistentDialogue.current, self)[0] != stamp:
             raise HomeError("session_changed_reply_discarded")
-        return factual_queries.render(intent, self.verified_details[1])
+        answer = factual_queries.render(intent, self.verified_details[1])
+        # AUDIT-REREREVIEW (S1): the deterministic rendering is a validated
+        # fact/reference statement, not model output. Record its turn-bound
+        # speech outcome so the shared speech pipeline speaks it; generated
+        # turns keep going through process_reply unchanged.
+        # ROUND 3 (T1): raw sensitive/pattern gates run inside the helper
+        # BEFORE any transformation; a sensitive render returns only the
+        # safe notice, never the unfiltered original string.
+        result = approved_deterministic_result(answer)
+        self.last_speech_result = result
+        if result.decision == Decision.REJECTED_SENSITIVE:
+            return result.display
+        return answer
 
     def _style_context(self, text, facts, humor_mode, context, event_digest=None):
         if not persona_context.style_blocks_fit(context, ""):
@@ -430,6 +743,7 @@ class PersistentDialogue:
             message["content"],
             turn_id=turn_id,
             evidence=evidence_from_facts(facts),
+            facts=facts,
         )
         # Store the turn-bound outcome for consumers on EVERY path, including
         # rejections, so a rejected turn can never expose a previous accepted

@@ -8,6 +8,9 @@ namespace MartinBridge.Http
     // Explicit JSON only: no reflection, object construction or polymorphic deserialization.
     public static class JsonCodec
     {
+        // Encoder bound for perception observation arrays (and any List<object> we emit).
+        private const int MaxArrayItems = 32;
+
         public static string Encode(object value)
         {
             var b = new StringBuilder(); Write(b, value); return b.ToString();
@@ -22,6 +25,21 @@ namespace MartinBridge.Http
                 b.Append('{'); bool first = true;
                 foreach (var pair in map) { if (!first) b.Append(','); first = false; Quote(b, pair.Key); b.Append(':'); Write(b, pair.Value); }
                 b.Append('}'); return;
+            }
+            // Concrete list type used by perception observations (empty and nested maps).
+            // No reflection / IEnumerable<object> walk of arbitrary types.
+            if (value is List<object> list)
+            {
+                if (list.Count > MaxArrayItems)
+                    throw new ArgumentException("Unsupported JSON primitive");
+                b.Append('[');
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (i > 0) b.Append(',');
+                    Write(b, list[i]);
+                }
+                b.Append(']');
+                return;
             }
             if (value is float f && (float.IsNaN(f) || float.IsInfinity(f)) || value is double d && (double.IsNaN(d) || double.IsInfinity(d)))
             { b.Append("null"); return; }

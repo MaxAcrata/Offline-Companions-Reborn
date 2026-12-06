@@ -122,6 +122,75 @@ def runtime_python():
     )
 
 
+# STAGE-A (PERCEPTION-AUDIO-01): bounded guaranteed release of OWNED child
+# processes. Observed 2026-11-29: after the panel was closed, the memory and
+# voice workers stayed alive for ~1 hour holding the microphone, the global
+# PTT hook and the single-instance guard; the next launch then ran a SECOND
+# live audio session on the same Bluetooth radio (audible doubling/stutter of
+# game audio). The managed quit-on-EOF path stays primary; escalation only
+# starts after the grace expires and only for a process this owner spawned.
+OWNED_CHILD_EXIT_GRACE_S = 8.0
+OWNED_CHILD_KILL_GRACE_S = 3.0
+
+
+def _bounded_wait(process, timeout):
+    try:
+        process.wait(timeout=timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+    except TypeError:
+        # Test doubles may not accept a timeout; their wait() is immediate.
+        process.wait()
+        return True
+
+
+def _terminate_owned(process):
+    if sys.platform == "win32":
+        # The spawned child may be a venv launcher stub whose REAL interpreter
+        # runs as its own child (observed live); a stub-only terminate would
+        # orphan the real worker holding the audio devices. Kill the whole
+        # owned tree instead. Only processes this owner spawned are touched.
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            # B607: taskkill is a fixed Windows system utility resolved via
+            # PATH; the only argument is the PID of a process this owner
+            # spawned (int), never external input.
+            subprocess.run(  # nosec B603 B607
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=OWNED_CHILD_KILL_GRACE_S,
+            )
+        return
+    with contextlib.suppress(OSError):
+        process.terminate()
+
+
+def _kill_owned(process):
+    if sys.platform == "win32":
+        _terminate_owned(process)  # the tree kill is already forced
+        return
+    with contextlib.suppress(OSError):
+        process.kill()
+
+
+def release_owned_child(
+    process,
+    exit_grace_s=OWNED_CHILD_EXIT_GRACE_S,
+    kill_grace_s=OWNED_CHILD_KILL_GRACE_S,
+):
+    """Bounded exit of an OWNED child: EOF grace → tree terminate → kill."""
+    if process is None:
+        return
+    if _bounded_wait(process, exit_grace_s):
+        return
+    _terminate_owned(process)
+    if _bounded_wait(process, kill_grace_s):
+        return
+    _kill_owned(process)
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        process.wait()
+
+
 def probe_devices():
     result = subprocess.run(
         [runtime_python(), "-m", "martin_ai.dialogue_stt", "--probe"],
@@ -172,6 +241,7 @@ class LocalProcess:
         self.process = None
         self.stopping = threading.Event()
         self.lock = threading.Lock()
+        self.release_thread = None
 
     @property
     def active(self):
@@ -216,6 +286,15 @@ class LocalProcess:
             if self.process is not None and self.process.stdin is not None:
                 with contextlib.suppress(OSError, ValueError):
                     self.process.stdin.close()  # Existing managed quit-on-EOF.
+            # STAGE-A: bounded guaranteed release — a hung child must not keep
+            # the microphone/PTT hook or the single-instance guard alive.
+            if self.process is not None and self.release_thread is None:
+                self.release_thread = threading.Thread(
+                    target=release_owned_child,
+                    args=(self.process,),
+                    daemon=True,
+                )
+                self.release_thread.start()
 
     def _run(self, selection):
         process = None
@@ -288,7 +367,10 @@ class LocalProcess:
         finally:
             self.stop()
             if process is not None:
-                process.wait()  # No kill. GUI retains ownership until resources close.
+                # STAGE-A: bounded wait — the child owns audio/PTT resources,
+                # so escalation after the grace replaces the old unbounded
+                # "No kill" wait that could zombie the whole stack.
+                release_owned_child(process)
                 process.stdout.close()
             self.emit("stopped", code)
 

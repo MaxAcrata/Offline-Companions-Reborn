@@ -194,11 +194,20 @@ def test_proxy_uses_verified_binding_and_never_creates_a_player(tmp_path, monkey
     speaker.command("/speech off")
     events.reset_mock()
     speaker.speak("Нет звука")
-    events.assert_not_called()
+    # Speech intentionally off: an explicit outcome is reported (the GUI can
+    # resolve the reaction), but nothing is ever sent to the speech pipeline.
+    events.assert_called_once_with(
+        "speech_outcome", {"correlation": None, "result": "disabled"}
+    )
+    assert not [c for c in events.call_args_list if c.args[0] == "speech_request"]
     speaker.enabled = True
     d.bridge.current.return_value = (("test-world", 13, "test-npc"), "")
+    events.reset_mock()
     speaker.speak("Устаревший ответ")
-    events.assert_not_called()
+    events.assert_called_once_with(
+        "speech_outcome", {"correlation": None, "result": "stale_session"}
+    )
+    assert not [c for c in events.call_args_list if c.args[0] == "speech_request"]
 
 
 def test_gui_memory_factory_enables_only_remote_speech():

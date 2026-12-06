@@ -251,20 +251,87 @@ def main(
                         elif text.startswith("/react "):
                             # TASK-2: GUI-routed game event reaction. Same
                             # generation path and fences as a player turn.
-                            payload = json.loads(text[len("/react "):])
+                            # AUDIT-FIX (F2): the full event identity must
+                            # ride end to end; dialogue.react revalidates it
+                            # against this child's live snapshot before and
+                            # after generation.
+                            # AUDIT-REREMEDIATION (R2/R3): capture provenance
+                            # and the correlation token are required — the
+                            # child fails closed without them and echoes the
+                            # token back with its speech request.
+                            payload = json.loads(text[len("/react ") :])
                             if (
                                 not isinstance(payload, dict)
-                                or set(payload) - {"type", "details", "digest"}
+                                or set(payload)
+                                - {
+                                    "type",
+                                    "details",
+                                    "digest",
+                                    "event_id",
+                                    "observed_at_utc",
+                                    "world_uid",
+                                    "session_epoch",
+                                    "companion_id",
+                                    "rendered",
+                                    "capture_generation",
+                                    "captured_at_utc",
+                                    "correlation",
+                                }
                                 or not isinstance(payload.get("type"), str)
+                                or not isinstance(payload.get("event_id"), str)
+                                or not 1 <= len(payload["event_id"]) <= 64
+                                or not isinstance(payload.get("observed_at_utc"), str)
+                                or not isinstance(payload.get("world_uid"), str)
+                                or type(payload.get("session_epoch")) is not int
+                                or not isinstance(payload.get("companion_id"), str)
+                                or not payload["world_uid"]
+                                or not payload["companion_id"]
+                                or type(payload.get("capture_generation")) is not int
+                                or payload["capture_generation"] < 0
+                                or not isinstance(payload.get("captured_at_utc"), str)
+                                or not isinstance(payload.get("correlation"), str)
+                                or not 1 <= len(payload["correlation"]) <= 128
+                                or payload["correlation"] != payload["event_id"]
+                                or "rendered" in payload
+                                and (
+                                    not isinstance(payload["rendered"], str)
+                                    or not 1 <= len(payload["rendered"]) <= 400
+                                )
                             ):
                                 raise HomeError("unknown_local_command")
+                            event = {
+                                "type": payload["type"],
+                                "event_id": payload["event_id"],
+                                "observed_at_utc": payload["observed_at_utc"],
+                                "world_uid": payload["world_uid"],
+                                "session_epoch": payload["session_epoch"],
+                                "companion_id": payload["companion_id"],
+                                "capture_generation": payload["capture_generation"],
+                                "captured_at_utc": payload["captured_at_utc"],
+                            }
                             if events is not None:
                                 events("phase", "thinking")
-                            answer = dialogue.react(
-                                payload["type"],
-                                payload.get("details"),
-                                digest=payload.get("digest"),
-                            )
+                            if "rendered" in payload:
+                                # AUDIT-REREMEDIATION (R7): the deterministic
+                                # TARGET_ACQUIRED / ENEMY_SPOTTED line is
+                                # REGENERATED from this child's fresh
+                                # validated state (identity + age + the live
+                                # target or spotted enemy are checked twice,
+                                # before and after the line exists); the
+                                # producer's text is never echoed.
+                                answer = dialogue.react_rendered(
+                                    event,
+                                    payload.get("details"),
+                                    correlation=payload.get("correlation"),
+                                )
+                            else:
+                                answer = dialogue.react(
+                                    payload["type"],
+                                    payload.get("details"),
+                                    digest=payload.get("digest"),
+                                    event=event,
+                                    correlation=payload.get("correlation"),
+                                )
                             if events is not None:
                                 events("answer", answer)
                                 metrics = getattr(dialogue, "last_turn_metrics", None)
@@ -272,7 +339,12 @@ def main(
                                     events("turn_metrics", metrics)
                             print(f"Мартин> {answer}")
                             if speaker is not None:
-                                speaker.speak(answer)
+                                speaker.speak(
+                                    answer,
+                                    correlation=getattr(
+                                        dialogue, "last_speech_correlation", None
+                                    ),
+                                )
                             emit_game_context(events, dialogue.verified_details)
                         else:
                             if text.lstrip().startswith("/"):

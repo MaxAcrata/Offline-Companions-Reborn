@@ -22,6 +22,20 @@ COMBAT = Path(
     )
 )
 MAX_CONTROL = 32768
+# STAGE-A (PERCEPTION-AUDIO-01): bounded self-cleanup. A hung close left a
+# zombie worker holding the microphone, the global PTT hook and the
+# single-instance guard for ~1 hour (observed 2026-11-29); the next launch
+# then ran a second live audio session on the same Bluetooth radio, which is
+# heard as doubling/stutter of game audio.
+CLOSE_MIC_JOIN_S = 3.0
+CLOSE_HARD_EXIT_S = 6.0
+
+
+def _hard_exit():
+    logging.getLogger(__name__).critical(
+        "Worker cleanup hung; forcing exit to release audio devices"
+    )
+    os._exit(3)
 
 
 def bootstrap():
@@ -208,16 +222,26 @@ class Worker:
         worker = self
 
         def on_state(view):
+            # AUDIT-REREMEDIATION (R1/R2): the epoch is read BEFORE detection,
+            # so a transition captured earlier never borrows a cancellation
+            # generation that happened while it was queued; reaction failures
+            # surface as bounded diagnostics instead of vanishing silently.
+            with worker.policy.lock:
+                batch_generation = worker.policy.generation
             try:
                 requests = worker.reactions.observe(
                     view,
                     worker.event_store.diagnostic,
                     ptt_held=worker.recording,
                     memory_busy=worker.policy.memory == "busy",
+                    capture_generation=batch_generation,
                 )
-            except Exception:
+            except Exception as error:
+                worker.note_reaction_failure(error)
                 return  # reactions must never break the audio worker
             for req in requests:
+                req["capture_generation"] = batch_generation
+                req["captured_at_utc"] = datetime.now(UTC).isoformat()
                 worker.emit("game_event", **req)
 
         self.event_poller = StatePoller(
@@ -240,6 +264,71 @@ class Worker:
         from martin_voice.voice_events import emit
 
         emit(stage, **fields)
+
+    def notify_epoch(self, *, keep_event_id=None):
+        # AUDIT-REREMEDIATION (R2): announce the new cancellation generation
+        # after every worker-side epoch change so the GUI can enforce it
+        # permanently. Best-effort: the audio path never depends on it.
+        # AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1): a cancellation generation also
+        # kills unacked reaction requests — their output is obsolete and any
+        # later retry is a NEW, revalidated event, never a blind replay.
+        # REV2 (R2-1): keep_event_id is the explicit ownership of the reaction
+        # whose own /react forward established this turn — its admission must
+        # survive until its own ack/nack resolves it.
+        try:
+            self.reactions.discard_in_flight(keep_event_id=keep_event_id)
+        except Exception:  # nosec B110
+            pass
+        try:
+            self.emit("capture_epoch", capture_generation=self.policy.generation)
+        except Exception:  # nosec B110
+            pass  # diagnostics must never break the audio path
+
+    def resolve_reaction(self, frame, *, delivered):
+        """REV2 (R2-2/R2-3): route one GUI delivery resolution into the engine.
+
+        Strict fail-closed provenance: a malformed frame is dropped (the
+        request stays resolvable and the audio loop never crashes); a valid
+        ``game_event_nack`` carries a typed resolution — ``release`` (GUI
+        admission rejection / cancellation, no failed attempt spent) or
+        ``failed`` (genuine child/speech failure, counts against the bound).
+        """
+        event_id = frame.get("event_id")
+        generation = frame.get("capture_generation")
+        if not isinstance(event_id, str) or not event_id:
+            return
+        if type(generation) is not int or generation < 0:
+            self.note_reaction_failure(ValueError("invalid_resolution_generation"))
+            return
+        if delivered:
+            # GROUPS-01 audit G1: the ack carries the final approved group's
+            # member/tier evidence so only the DELIVERED representation is
+            # committed (a regenerated smaller group never marks the missing
+            # members delivered).
+            self.reactions.ack(event_id, generation, frame.get("delivered_members"))
+            return
+        resolution = frame.get("resolution")
+        if resolution == "release":
+            self.reactions.release(event_id, generation)
+        elif resolution == "failed":
+            self.reactions.nack(event_id, generation)
+        else:
+            self.note_reaction_failure(ValueError("invalid_nack_resolution"))
+
+    def note_reaction_failure(self, error):
+        # AUDIT-REREMEDIATION (R1): bounded diagnostics instead of silence.
+        reason = type(error).__name__[:64]
+        now = time.monotonic()
+        if (
+            getattr(self, "_reaction_note_reason", None) != reason
+            or now - getattr(self, "_reaction_note_at", 0.0) >= 60.0
+        ):
+            self._reaction_note_reason = reason
+            self._reaction_note_at = now
+            try:
+                self.emit("reaction_error", reason=reason)
+            except Exception:  # nosec B110
+                pass  # diagnostics must never break the audio path
 
     def fresh(self, expected):
         if expected is None or self.closed.is_set():
@@ -378,7 +467,12 @@ class Worker:
                     worker.recording = True
                     worker.captured = worker.policy.begin()
                     worker.player.abort()
-                    worker.emit("recording_started")
+                    # AUDIT-REREMEDIATION (R2): carry the post-PTT epoch so
+                    # the GUI can permanently invalidate earlier captures.
+                    worker.emit(
+                        "recording_started",
+                        capture_generation=worker.captured[0],
+                    )
                 elif name == "recording_stopped":
                     worker.recording = False
                     if payload.get("path"):
@@ -489,6 +583,7 @@ class Worker:
         if kind == "bind":
             self.policy.bind(frame["session"])
             self.player.abort()
+            self.notify_epoch()
         elif kind == "status":
             if (
                 type(frame.get("commands")) is not bool
@@ -530,6 +625,7 @@ class Worker:
             self.mic_thread.start()
         elif kind == "mic_off":
             self.stop_mic()
+            self.notify_epoch()
         elif kind == "turn":
             turn = frame["turn"]
             if not isinstance(turn, str) or not 1 <= len(turn) <= 128:
@@ -537,9 +633,15 @@ class Worker:
             self.policy.invalidate()
             self.policy.turn = turn
             self.player.abort()
+            # REV2 (R2-1): a reaction's own /react forward establishes its
+            # speech turn via this frame; that admission is explicitly owned
+            # (reaction_event_id) and must survive its own turn. Any other
+            # turn (player input) still cancels obsolete reactions.
+            self.notify_epoch(keep_event_id=frame.get("reaction_event_id"))
         elif kind == "cancel":
             self.policy.invalidate()
             self.player.abort()
+            self.notify_epoch()
         elif kind == "test_speech":
             # Fixed local sample: no caller text, game state, history or LLM call.
             if set(frame) != {"type"}:
@@ -565,6 +667,13 @@ class Worker:
                 )
             except queue.Full:
                 self.emit("sound_test_done", outcome="canceled")
+        elif kind == "game_event_ack":
+            # AUDIT-CODEX-PERCEPTION-AUDIO-01 (F1/REV2 R2-2/R2-3): the GUI's
+            # delivery resolution for one reaction request, routed with strict
+            # provenance (event id + exact sent capture generation).
+            self.resolve_reaction(frame, delivered=True)
+        elif kind == "game_event_nack":
+            self.resolve_reaction(frame, delivered=False)
         elif kind == "speak":
             text, turn, session = frame["text"], frame["turn"], frame["session"]
             if not isinstance(text, str) or not 1 <= len(text) <= 4000:
@@ -676,7 +785,11 @@ class Worker:
         if self.event_poller is not None and not self.event_poller.stop():
             logging.getLogger(__name__).warning("Event poller did not stop")
         if self.mic_thread is not None:
-            self.mic_thread.join()
+            # STAGE-A: bounded — a hung pinned mic runtime must not block the
+            # rest of cleanup; main()'s watchdog force-exits if we stall here.
+            self.mic_thread.join(CLOSE_MIC_JOIN_S)
+            if self.mic_thread.is_alive():
+                logging.getLogger(__name__).warning("Mic runtime did not stop")
         self.player.close()
         self.speaker.join()
         self.backend.close()
@@ -733,7 +846,17 @@ def main():
         return 1
     finally:
         if worker is not None:
-            worker.close()
+            # STAGE-A: absolute bound on self-cleanup. If ANY close step hangs
+            # (pinned mic runtime, arbiter, backend), the process still exits
+            # so the OS releases the microphone, output, PTT hook and the
+            # single-instance guard; the GUI never faces a zombie worker.
+            watchdog = threading.Timer(CLOSE_HARD_EXIT_S, _hard_exit)
+            watchdog.daemon = True
+            watchdog.start()
+            try:
+                worker.close()
+            finally:
+                watchdog.cancel()
 
 
 if __name__ == "__main__":

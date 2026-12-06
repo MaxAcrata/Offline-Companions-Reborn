@@ -34,7 +34,9 @@ def test_generic_claim_without_topic_still_rejected():
 def test_statement_scope_mixed_clauses():
     text = "Я начал рубить дерево, и убил тролля."
     assert has_unverified_action_claim(text, frozenset({"gather"}))
-    assert not has_unverified_action_claim(text, frozenset({"gather", "combat"}))
+    # AUDIT-FIX (F1): a kill is never corroborated — not even when combat
+    # itself is corroborated as ongoing activity.
+    assert has_unverified_action_claim(text, frozenset({"gather", "combat"}))
 
 
 def test_negation_and_provenance_still_safe():
@@ -59,7 +61,12 @@ def test_evidence_from_facts_mapping():
     assert evidence_from_facts(facts) == frozenset({"gather", "repair", "combat"})
     assert evidence_from_facts({}) == frozenset()
     assert evidence_from_facts({"telemetry": None}) == frozenset()
-    assert evidence_from_facts({"telemetry": {"activity": {"controllers": {"harvest": "yes"}}}}) == frozenset()
+    assert (
+        evidence_from_facts(
+            {"telemetry": {"activity": {"controllers": {"harvest": "yes"}}}}
+        )
+        == frozenset()
+    )
 
 
 def test_sensitive_rejection_precedes_evidence():

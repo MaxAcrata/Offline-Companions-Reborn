@@ -61,7 +61,13 @@ def health_ratio(health: Any, max_health: Any) -> float | None:
     # Reject bools explicitly (bool is subclass of int).
     if isinstance(health, bool) or isinstance(max_health, bool):
         return None
-    if not math.isfinite(health) or not math.isfinite(max_health):
+    try:
+        if not math.isfinite(health) or not math.isfinite(max_health):
+            return None
+    except (OverflowError, ValueError):
+        # A JSON integer too large for a float (``10 ** 400``) is not a
+        # representable health value: it is an invalid optional field, never a
+        # reason to discard the whole snapshot.
         return None
     if max_health <= 0:
         return None

@@ -92,7 +92,14 @@ def test_factual_answers_do_not_generate_or_write_any_memory(session, intent):
     d, _ = session
     before = files(d.home)
     answer = d.ask("Мартин, " + fq.QUESTIONS[intent][0])
-    assert "Источник: Bridge" in answer
+    # Stage B: star-rule references are catalog knowledge (not a Bridge
+    # reading) but stay deterministic, generation-free and write-free.
+    if intent.startswith("star_rules"):
+        assert "Источник: справочник" in answer and "Bridge" not in answer
+    elif intent == "health":
+        assert answer == "Здоровье 38 из 100"
+    else:
+        assert "Источник: Bridge" in answer
     assert files(d.home) == before
     assert all(method == "GET" for method, _, _ in d.chasm.calls)
     assert d.bridge.current_details.call_count == 2
@@ -102,9 +109,14 @@ def test_factual_answers_do_not_generate_or_write_any_memory(session, intent):
 def test_health_and_position_use_latest_snapshot_not_confirmed_facts(session):
     d, state = session
     d.fact_command("/remember здоровье=999")
-    assert "37.5 из 100" in d.ask("сколько у тебя здоровья")
+    assert d.ask("сколько у тебя здоровья") == "Здоровье 38 из 100"
     state["companion"]["health"] = 28
-    assert "28 из 100" in d.ask("сколько у тебя здоровья")
+    assert d.ask("сколько у тебя здоровья") == "Здоровье 28 из 100"
+    state["companion"]["health"] = 98.0089
+    state["companion"]["max_health"] = 98.0089
+    assert d.ask("сколько у тебя здоровья") == "Здоровье 98 из 98"
+    assert state["companion"]["health"] == 98.0089
+    assert d.verified_details[1]["health"] == 98.0089
     answer = d.ask("где ты стоишь")
     assert "X=1, Y=2, Z=3" in answer and "4 м" in answer
     assert "не координаты врагов" in answer
@@ -132,7 +144,17 @@ def test_target_never_claims_los_enemy_count_or_safety(session, target):
     else:
         assert "Достоверных данных" in answer
     assert "вижу" not in answer and "безопасно" not in answer
-    assert "Эти данные неизвестны" in d.ask("сколько врагов рядом")
+    # GROUPS-01: unavailable surrounding data is reported as MISSING data,
+    # never as an observed empty scene (and the quoted denial is gone).
+    enemies_answer = d.ask("сколько врагов рядом")
+    if target is True:
+        # Target-only fallback: the known TARGET is distinguished from the
+        # unknown surroundings and never counted as an extra instance.
+        assert "Известна только текущая цель по телеметрии: «Тролль»" in enemies_answer
+        assert "не подтвержу, кто ещё рядом" in enemies_answer
+    else:
+        assert "нет свежих данных об окружающих врагах" in enemies_answer
+        assert "не подтверждено врагов" not in enemies_answer
 
 
 def test_rest_effect_does_not_mean_resting_and_partial_work_stays_unknown(session):
@@ -236,8 +258,7 @@ def test_health_paraphrases_answer_from_validated_snapshot(session):
     ):
         assert fq.classify(phrase) == "health"
         answer = d.ask(phrase)
-        assert "37.5 из 100" in answer
-        assert "Источник: Bridge" in answer
+        assert answer == "Здоровье 38 из 100"
 
 
 def test_ordinary_dialogue_remains_model_path(session):
@@ -249,7 +270,7 @@ def test_ordinary_dialogue_remains_model_path(session):
 def test_timezone_in_source_is_real_utc(health):
     state = raw_state()
     state["observed_at_utc"] = datetime.now(timezone(timedelta(hours=3))).isoformat()
-    answer = fq.render("health", validated(health, state))
+    answer = fq.render("mode", validated(health, state))
     expected = (
         datetime.fromisoformat(state["observed_at_utc"])
         .astimezone(UTC)

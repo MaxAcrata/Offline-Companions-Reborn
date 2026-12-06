@@ -79,16 +79,17 @@ namespace MartinBridge
         private void PublishHttpUnavailable()
         {
             SessionStamp stamp = CurrentHttpSession();
-            _httpStore.Publish(stamp, JsonCodec.Encode(JsonCodec.Map("api_version", "1", "observed_at_utc", null,
-                "game_session", stamp.Active ? "active" : "none", "session_epoch", stamp.Epoch,
-                "world_uid", stamp.Active ? stamp.World.ToString(CultureInfo.InvariantCulture) : null,
-                "binding", JsonCodec.Map("status", "invalid", "reason", "state_unavailable", "companion_id", null), "companion", null)), false);
+            _httpStore.Publish(stamp, StateEnvelope.Unavailable(stamp), false);
         }
         private void PublishHttpState()
         {
             if (_httpStore == null) return;
             SessionStamp stamp = CurrentHttpSession();
             BindResult bind = MartinBinder.Evaluate(StateProbe.CachedCandidates(), _core.BoundId, _expectedName.Value, LocalOwnerId(), _core.BoundId.Length == 0 && !_core.EverBound);
+            // One timestamp for every block: companion state and perception share the
+            // same main-thread cycle (A15 contract), so the consumer never mixes ages.
+            string observedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            object player = CapturePlayer(stamp);
             object companion = null;
             if (stamp.Active && _core.BoundId.Length > 0 && bind.State == BindState.Bound)
             {
@@ -100,18 +101,44 @@ namespace MartinBridge
                     Character ch = setup.GetComponent<Character>();
                     Vector3 p = setup.transform.position;
                     int mode = setup.GetComponent<ZNetView>().GetZDO().GetInt("HC_ActionMode".GetStableHashCode(), StateProbe.ModeUnknown);
-                    companion = JsonCodec.Map("name", fresh.Name != null && fresh.Name.Length > 256 ? fresh.Name.Substring(0, 256) : fresh.Name, "alive", true, "health", ch.GetHealth(), "max_health", ch.GetMaxHealth(),
-                        "position", JsonCodec.Map("x", p.x, "y", p.y, "z", p.z), "mode_code", mode == StateProbe.ModeUnknown ? (object)null : mode,
-                        "mode_name", mode == StateProbe.ModeUnknown ? null : ModeNames.Describe(mode), "distance_to_player_m", fresh.DistanceToPlayer);
+                    Dictionary<string, object> perception = PerceptionProbe.Capture(setup, _core.BoundId,
+                        stamp.Active ? stamp.World.ToString(CultureInfo.InvariantCulture) : null, stamp.Epoch, observedAt);
+                    companion = StateEnvelope.Companion(fresh.Name, true, ch.GetHealth(), ch.GetMaxHealth(),
+                        p.x, p.y, p.z, mode == StateProbe.ModeUnknown ? (int?)null : mode,
+                        mode == StateProbe.ModeUnknown ? null : ModeNames.Describe(mode), fresh.DistanceToPlayer,
+                        BiomeProbe.ForCompanion(CompanionCacheKey(setup), p), perception);
                 }
                 else bind = new BindResult { State = !OwnerOk(fresh.Owner, LocalOwnerId()) ? BindState.OwnerMismatch : BindState.InstanceInvalid };
             }
             string status = !stamp.Active || _core.BoundId.Length == 0 && bind.State == BindState.Bound ? "unbound" : BindingCode(bind.State);
-            _httpStore.Publish(stamp, JsonCodec.Encode(JsonCodec.Map("api_version", "1", "observed_at_utc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                "game_session", stamp.Active ? "active" : "none", "session_epoch", stamp.Epoch,
-                "world_uid", stamp.Active ? stamp.World.ToString(CultureInfo.InvariantCulture) : null,
-                "binding", JsonCodec.Map("status", status, "reason", status == "bound" ? null : status,
-                    "companion_id", _core.BoundId.Length > 0 ? _core.BoundId : null), "companion", companion)));
+            _httpStore.Publish(stamp, StateEnvelope.Snapshot(stamp, observedAt, status, status == "bound" ? null : status,
+                _core.BoundId.Length > 0 ? _core.BoundId : null, player, companion));
+        }
+
+        /// <summary>
+        /// Local player's own health and biome. Never the companion's, never another
+        /// player's: Player.m_localPlayer is the local entity only, and null is
+        /// published (UNKNOWN) when the session or the entity is unavailable.
+        /// </summary>
+        private static object CapturePlayer(SessionStamp stamp)
+        {
+            if (!stamp.Active) return null;
+            Player local = Player.m_localPlayer;
+            if (local == null) return null;
+            Character character = local as Character;
+            if (character == null) return null;
+            Vector3 p = local.transform.position;
+            return StateEnvelope.Player(character.GetHealth(), character.GetMaxHealth(), BiomeProbe.ForPlayer(p));
+        }
+        /// <summary>
+        /// Biome cache identity for the bound companion: bound id plus the live
+        /// instance, so neither a new binding nor a replaced instance can inherit
+        /// the previous entity's biome sample.
+        /// </summary>
+        private string CompanionCacheKey(CompanionSetup setup)
+        {
+            try { return _core.BoundId + ":" + setup.GetInstanceID().ToString(CultureInfo.InvariantCulture); }
+            catch (Exception) { return _core.BoundId + ":unknown"; }
         }
         private static string BindingCode(BindState state)
         {

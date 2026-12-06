@@ -113,6 +113,7 @@ namespace MartinBridge
 			}
 
 			StateProbe.ClearCache();
+			BiomeProbe.Reset();
 			_active = false;
 		}
 
@@ -255,6 +256,7 @@ namespace MartinBridge
                 }
                 // Never attach an old-world cache to a newly published session stamp.
                 StateProbe.ClearCache();
+                BiomeProbe.Reset();
                 PublishHttpUnavailable();
                 _publishAt = Time.unscaledTime + 0.25f;
             }
@@ -314,6 +316,9 @@ namespace MartinBridge
 		{
 			string old = _core.BoundId;
 			_core.Reset("F10"); // aborts the active observation with a CommandId log via onAbort
+			// The dropped binding must not leave a biome sample behind (biome is
+			// bounded by the entity identity, this is the explicit belt-and-braces).
+			BiomeProbe.Reset();
 			Logger.LogInfo($"BINDING RESET (was {(old.Length > 0 ? old : "<none>")}) — name matching enabled; "
 				+ "a fresh F9 may re-bind immediately by name");
 		}

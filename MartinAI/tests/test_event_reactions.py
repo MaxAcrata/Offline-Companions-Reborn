@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,10 +56,14 @@ class FakeCombat:
 def view(seq, *, availability="CURRENT", identity=(3, "42", "cid")):
     return SimpleNamespace(
         availability=availability,
-        snapshot=SimpleNamespace(identity=identity) if availability == "CURRENT" else None,
+        snapshot=SimpleNamespace(identity=identity)
+        if availability == "CURRENT"
+        else None,
         sample_seq=seq,
         seq=seq,
-        observed_at_utc="2026-11-27T12:00:00+00:00",
+        # AUDIT-FIX (F2): engine requests carry real-time-checked freshness;
+        # the fixture emits the current UTC stamp like the live store.
+        observed_at_utc=datetime.now(UTC).isoformat(),
     )
 
 
@@ -66,7 +71,10 @@ def diag(harvest=None, health=100.0, max_health=100.0, alive=True, telemetry=Tru
     companion = {"alive": alive, "health": health, "max_health": max_health}
     if telemetry:
         companion["telemetry"] = {
-            "activity": {"controllers": {"harvest": harvest}, "harvest_state": "Chopping"}
+            "activity": {
+                "controllers": {"harvest": harvest},
+                "harvest_state": "Chopping",
+            }
         }
     return {"companion": companion}
 
@@ -184,9 +192,13 @@ def test_unavailable_view_no_events():
 def test_identity_change_resets_baselines():
     d = make_detector()
     d.consume(view(1), diag(harvest=True, health=100.0))
-    events = d.consume(view(2, identity=(4, "42", "cid")), diag(harvest=False, health=50.0))
+    events = d.consume(
+        view(2, identity=(4, "42", "cid")), diag(harvest=False, health=50.0)
+    )
     assert events == []  # new identity: baselines only
-    events = d.consume(view(3, identity=(4, "42", "cid")), diag(harvest=False, health=50.0))
+    events = d.consume(
+        view(3, identity=(4, "42", "cid")), diag(harvest=False, health=50.0)
+    )
     assert events == []
 
 
@@ -299,14 +311,21 @@ def test_render_digest_bounded_and_typed():
     items = [
         {"type": COMBAT_ENDED, "age_s": 3.0, "details": {}},
         {"type": "MADE_UP", "age_s": 1.0, "details": {}},
-        {"type": HEALTH_DROP, "age_s": 2.0, "details": {"health_before": 90, "health_after": 60}},
+        {
+            "type": HEALTH_DROP,
+            "age_s": 2.0,
+            "details": {"health_before": 90, "health_after": 60},
+        },
     ]
     block = render_digest(items)
     assert "RECENT_EVENTS" in block
     assert COMBAT_ENDED in block and HEALTH_DROP in block
     assert "MADE_UP" not in block
     assert render_digest([]) == ""
-    many = [{"type": GATHER_STARTED, "age_s": float(i), "details": {"x": "y" * 40}} for i in range(100)]
+    many = [
+        {"type": GATHER_STARTED, "age_s": float(i), "details": {"x": "y" * 40}}
+        for i in range(100)
+    ]
     assert len(render_digest(many)) <= 1200
 
 
