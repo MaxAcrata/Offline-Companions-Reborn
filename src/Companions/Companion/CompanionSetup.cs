@@ -1039,7 +1039,7 @@ public class CompanionSetup : MonoBehaviour
 				break;
 			case ItemDrop.ItemData.ItemType.TwoHandedWeapon:
 			case ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft:
-				if (item.GetDamage().m_pickaxe > 0f)
+				if (item.m_shared.m_skillType == Skills.SkillType.Pickaxes)
 				{
 					if (num11 > num3)
 					{

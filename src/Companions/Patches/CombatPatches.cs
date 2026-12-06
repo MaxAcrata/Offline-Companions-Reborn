@@ -54,7 +54,9 @@ public static class CombatPatches
 				{
 					__result = false;
 				}
-				else if (item.GetDamage().m_pickaxe > 0f)
+				// W1: a pickaxe is an item with the Pickaxes skill (the game's own label), not any item with pickaxe damage -
+				// packs give weapons pickaxe damage (HelheimRPG: flint sword Pickaxe 4, Unarmed 1) and they were never used to fight
+				else if (item.m_shared.m_skillType == Skills.SkillType.Pickaxes)
 				{
 					__result = false;
 				}

@@ -1354,7 +1354,7 @@ public partial class CompanionCombatAI : MonoBehaviour
 					}
 					else if (!HuntMode && _stance == 3)
 					{
-						if (currentWeapon == null || (currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.OneHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft) || currentWeapon.GetDamage().m_pickaxe != 0f || !(GetCombatDamage(currentWeapon) > 0f))
+						if (currentWeapon == null || (currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.OneHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft) || currentWeapon.m_shared.m_skillType == Skills.SkillType.Pickaxes || !(GetCombatDamage(currentWeapon) > 0f))
 						{
 							_ai.HaveFriendsInRange(_ai.m_viewRange, out var hurtFriend2, out var friend2);
 							_humanoid.EquipBestWeapon(_targetCreature, _targetStatic, hurtFriend2, friend2);
@@ -1504,7 +1504,7 @@ public partial class CompanionCombatAI : MonoBehaviour
 				continue;
 			}
 			ItemDrop.ItemData.ItemType itemType = allItem.m_shared.m_itemType;
-			if ((itemType == ItemDrop.ItemData.ItemType.OneHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft) && !(allItem.GetDamage().m_pickaxe > 0f) && (!(allItem.GetDamage().m_chop > 0f) || allItem.GetDamage().m_slash != 0f || allItem.GetDamage().m_blunt != 0f || allItem.GetDamage().m_pierce != 0f) && itemType != ItemDrop.ItemData.ItemType.Tool && (!allItem.m_shared.m_useDurability || !(allItem.m_durability <= 0f)))
+			if ((itemType == ItemDrop.ItemData.ItemType.OneHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft) && allItem.m_shared.m_skillType != Skills.SkillType.Pickaxes && (!(allItem.GetDamage().m_chop > 0f) || allItem.GetDamage().m_slash != 0f || allItem.GetDamage().m_blunt != 0f || allItem.GetDamage().m_pierce != 0f) && itemType != ItemDrop.ItemData.ItemType.Tool && (!allItem.m_shared.m_useDurability || !(allItem.m_durability <= 0f)))
 			{
 				float combatDamage = GetCombatDamage(allItem);
 				if (combatDamage > num)

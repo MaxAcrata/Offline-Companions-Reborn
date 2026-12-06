@@ -127,7 +127,7 @@ internal static class MHR_SpearThrow
 				continue;
 			}
 			ItemDrop.ItemData.ItemType itemType = allItem.m_shared.m_itemType;
-			if ((itemType == ItemDrop.ItemData.ItemType.OneHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft || itemType == ItemDrop.ItemData.ItemType.Bow) && (!allItem.m_shared.m_useDurability || !(allItem.m_durability <= 0f)) && !(allItem.m_shared.m_damages.m_pickaxe > 0f) && allItem.m_shared.m_skillType != Skills.SkillType.Fishing)
+			if ((itemType == ItemDrop.ItemData.ItemType.OneHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeapon || itemType == ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft || itemType == ItemDrop.ItemData.ItemType.Bow) && (!allItem.m_shared.m_useDurability || !(allItem.m_durability <= 0f)) && allItem.m_shared.m_skillType != Skills.SkillType.Pickaxes && allItem.m_shared.m_skillType != Skills.SkillType.Fishing)
 			{
 				return true;
 			}
