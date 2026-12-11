@@ -362,28 +362,49 @@ namespace MartinBridge.Tests
             string plugin = File.ReadAllText(Path.Combine(root, "MartinBridgePlugin.cs"));
             string adapter = File.ReadAllText(Path.Combine(root, "MartinBridgePlugin.Http.cs"));
             Check("F9 and HTTP share single guarded call",
-                plugin.Split(new[] { "CompanionOrders.OrderFollow(" }, StringSplitOptions.None).Length == 2
+                plugin.Split(new[] { "CompanionOrders.OrderFollowToggle(" }, StringSplitOptions.None).Length == 2
                 && plugin.Split(new[] { "CompanionOrders.OrderWorkMode(" }, StringSplitOptions.None).Length == 2
-                && adapter.Contains("StartFollowTest(pending.Id)") && adapter.Contains("StartWorkModeCommand(pending.Id, pending.Command)"));
+                && plugin.Split(new[] { "CompanionOrders.OrderCombatStance(" }, StringSplitOptions.None).Length == 2
+                && adapter.Contains("StartFollowTest(pending.Id)") && adapter.Contains("StartWorkModeCommand(pending.Id, pending.Command)")
+                && adapter.Contains("StanceCommands.IsStance(pending.Command)") && adapter.Contains("StartStanceCommand(pending.Id, pending.Command)"));
             // Cross-teardown ordering (review finding: record corruption + history leak).
             // Bounded-region order checks, not bare string presence: each search starts at
             // the owning method's marker so markers from the sibling method cannot satisfy it.
             int followStart = plugin.IndexOf("private string StartFollowTest", StringComparison.Ordinal);
             int workStart = plugin.IndexOf("private string StartWorkModeCommand", StringComparison.Ordinal);
             int guardPass = plugin.IndexOf("outcome.Started", followStart, StringComparison.Ordinal);
-            int teardown = plugin.IndexOf("A follow command supersedes any live work-mode observation", followStart, StringComparison.Ordinal);
+            int teardown = plugin.IndexOf("A follow command supersedes any live observation", followStart, StringComparison.Ordinal);
             int idAssign = plugin.IndexOf("_activeHttpId = httpId", teardown, StringComparison.Ordinal);
-            int followCall = plugin.IndexOf("CompanionOrders.OrderFollow(setup)", followStart, StringComparison.Ordinal);
+            int followCall = plugin.IndexOf("CompanionOrders.OrderFollowToggle(setup,", followStart, StringComparison.Ordinal);
             Check("follow tears down live work-mode before taking the id",
                 followStart >= 0 && guardPass > followStart && teardown > guardPass
                 && idAssign > teardown && followCall > idAssign
                 && plugin.IndexOf("Complete(_activeHttpId, \"aborted\", \"superseded\")", teardown, StringComparison.Ordinal) < idAssign);
+            Check("follow toggle facade runs after the same guards",
+                followCall > guardPass && plugin.IndexOf("ClaimOwnership()", followStart, StringComparison.Ordinal) < followCall);
+            // S28-1: the plugin must read follow through the public facade, never
+            // CompanionSetup.GetFollow (internal to the Companions assembly).
+            int readFollow = plugin.IndexOf("CompanionOrders.TryReadFollow(setup,", followStart, StringComparison.Ordinal);
+            Check("follow read-back goes through the public facade",
+                readFollow > followCall && !plugin.Contains("setup.GetFollow()"));
             int gate = plugin.IndexOf("CommandGate.AllowCommand", workStart, StringComparison.Ordinal);
             int validate = plugin.IndexOf("ValidateForCommand", gate, StringComparison.Ordinal);
             int supersede = plugin.IndexOf("Supersede only after every guard passed", workStart, StringComparison.Ordinal);
             int workCall = plugin.IndexOf("CompanionOrders.OrderWorkMode(setup, mode)", workStart, StringComparison.Ordinal);
             Check("work-mode supersedes only after guards pass",
                 workStart >= 0 && gate > workStart && validate > gate && supersede > validate && supersede < workCall);
+            int toggleCall = plugin.IndexOf("CompanionOrders.OrderWorkModeToggle(", workStart, StringComparison.Ordinal);
+            int toggleFacts = plugin.IndexOf("SetModeFacts(", workStart, StringComparison.Ordinal);
+            Check("toggle facade runs after the same guards and records mode facts",
+                toggleCall > validate && toggleFacts > toggleCall);
+            int stanceStart = plugin.IndexOf("private string StartStanceCommand", StringComparison.Ordinal);
+            int stanceGate = plugin.IndexOf("CommandGate.AllowCommand", stanceStart, StringComparison.Ordinal);
+            int stanceValidate = plugin.IndexOf("ValidateForCommand", stanceGate, StringComparison.Ordinal);
+            int stanceCall = plugin.IndexOf("CompanionOrders.OrderCombatStance(setup, stance, out", stanceStart, StringComparison.Ordinal);
+            int stanceRecord = plugin.IndexOf("StanceCommands.RecordOutcome", stanceStart, StringComparison.Ordinal);
+            Check("stance runs the same guards before the facade call",
+                stanceStart >= 0 && stanceGate > stanceStart && stanceValidate > stanceGate
+                && stanceCall > stanceValidate && stanceRecord > stanceCall);
             Check("HTTP adapter dispatch bounded per tick", adapter.Contains("i < 4") && adapter.Contains("budget.Elapsed.TotalMilliseconds < 1"));
             Check("HTTP command mapping receives core abort and observation", plugin.Contains("OnCoreAbort") && plugin.Contains("ObserveHttp(v, st)"));
         }

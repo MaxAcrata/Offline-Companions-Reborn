@@ -4,6 +4,7 @@ using System.Globalization;
 using BepInEx;
 using BepInEx.Configuration;
 using Companions;
+using MartinBridge.Http;
 using UnityEngine;
 
 namespace MartinBridge
@@ -60,6 +61,14 @@ namespace MartinBridge
 		private int _workModeExpected = -1;
 		private CompanionSetup _workModeSetup;
 		private float _workModeStart;
+
+		// Follow toggle (S2.8): read-back of the NPC's follow flag, like TickWorkMode
+		// reads HC_ActionMode. The FollowVerifier keeps running for diagnostics but the
+		// receipt closes on the flag — voice confirmation waits for no approach evidence.
+		private bool _followToggleActive;
+		private bool _followToggleExpected;
+		private CompanionSetup _followToggleSetup;
+		private float _followToggleStart;
 
 		private void Awake()
 		{
@@ -171,6 +180,10 @@ namespace MartinBridge
 				if (_workModeActive)
 				{
 					TickWorkMode();
+				}
+				if (_followToggleActive)
+				{
+					TickFollowToggle();
 				}
 
 				_errCount = 0;
@@ -359,6 +372,13 @@ namespace MartinBridge
 				return "binding_unavailable";
 			}
 
+			// Same ownership step the radial menu runs (EnsureOwnership) before any follow write.
+			ZNetView followNview = setup.GetComponent<ZNetView>();
+			if (followNview != null && !followNview.IsOwner())
+			{
+				followNview.ClaimOwnership();
+			}
+
 			// Pin the exact instance + player + session (R2-2/R2-3).
 			var req = new StartCommandRequest
 			{
@@ -385,13 +405,18 @@ namespace MartinBridge
 				return "binding_unavailable";
 			}
 
-			// A follow command supersedes any live work-mode observation before the id is
-			// reassigned, so TickWorkMode can never write onto the follow record and the
-			// old work-mode record is always terminated.
+			// A follow command supersedes any live observation before the id is reassigned,
+			// so TickWorkMode can never write onto the follow record and the old record is
+			// always terminated.
 			if (_workModeActive)
 			{
 				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
 				_workModeActive = false;
+			}
+			if (_followToggleActive)
+			{
+				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
+				_followToggleActive = false;
 			}
 
 			_activeHttpId = httpId;
@@ -402,20 +427,30 @@ namespace MartinBridge
 			_followStart = Time.unscaledTime;
 			_lastLoggedStatus = FollowStatus.FollowTargetSet;
 			_verdictPolicy.Reset();
+			_followToggleSetup = setup;
+			_followToggleStart = Time.unscaledTime;
+			_followToggleActive = true;
 
 			try
 			{
-				CompanionOrders.OrderFollow(setup);
-                    _httpStore?.Called(httpId);
-
-				// The facade runs the radial-menu ToggleFollow body (SetFollow,
-				// FollowSetByPlayer, conditional job cancel, ApplyFollowMode) — not a bare
-				// SetFollowTarget. GetFollowTarget() read-back is still only a LOCAL fact; follow
-				// execution is never declared proven.
+				// S2.8: menu ToggleFollow semantics — repeating «follow me» stops following.
+				// The facade decides from the NPC's current follow flag on the main thread and
+				// reports the actual before/after state for the follow_on/follow_off read-back.
+				if (!CompanionOrders.OrderFollowToggle(setup, out bool followingBefore, out bool followingAfter))
+				{
+					_followToggleActive = false;
+					// The verifier started by TryStartCommand must not outlive the refused
+					// receipt (review finding): abort it like the exception path does.
+					_core.AbortActive("OrderFollowToggle found no loaded ZDO", out _);
+					Logger.LogWarning(httpId == null ? "command follow_player REFUSED: facade found no loaded ZDO" : "HTTP command refused: facade found no loaded ZDO");
+					return "binding_unavailable";
+				}
+				_followToggleExpected = followingAfter;
+				_httpStore?.Called(httpId);
 				Logger.LogInfo($"command follow_player #{outcome.CommandId} CALLED (id={_core.BoundId}, "
-					+ $"npc#{req.NpcInstanceId}/{req.NpcZdoId}) — fact of call only. "
-					+ "GetFollowTarget() will only confirm the locally set target; follow execution "
-					+ "is never declared proven in Stage A-0.");
+					+ $"npc#{req.NpcInstanceId}/{req.NpcZdoId}, follow {followingBefore} -> {followingAfter}) — fact of call only. "
+					+ "The follow_on/follow_off read-back confirms the locally set flag; follow execution "
+					+ "is never declared proven.");
 			}
 			catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
 			{
@@ -423,25 +458,39 @@ namespace MartinBridge
 			}
 			catch (Exception e)
 			{
-				_core.AbortActive("OrderFollow threw " + e.GetType().Name, out _); // logged via onAbort
+				_followToggleActive = false;
+				_core.AbortActive("OrderFollowToggle threw " + e.GetType().Name, out _); // logged via onAbort
 				Logger.LogError("command follow_player FAILED on call: " + e.GetType().Name + ": " + e.Message);
+				return "internal_error";
 			}
-            return null;
+
+			TickFollowToggle();
+			return null;
 		}
 
 		/// <summary>
 		/// Work-mode command path: the same guards as follow, then CompanionOrders.OrderWorkMode
-		/// (radial SetActionMode body, SET semantics). Returns a refusal reason or null when the
-		/// call was made (invocation=called only — never proof of work).
+		/// (radial SetActionMode body, SET semantics) or — for the seven toggle_* commands —
+		/// CompanionOrders.OrderWorkModeToggle (the menu's own toggle: repeating the active
+		/// mode cancels to 0). Returns a refusal reason or null when the call was made
+		/// (invocation=called only — never proof of work).
 		/// </summary>
 		private string StartWorkModeCommand(string httpId, string command)
 		{
 			int mode;
+			bool toggle = false;
 			switch (command)
 			{
-				case "gather_wood": mode = 1; break;
-				case "gather_stone": mode = 2; break;
-				case "repair_restock": mode = 15; break;
+				case "gather_wood": mode = 1; toggle = true; break;
+				case "gather_stone": mode = 2; toggle = true; break;
+				case "repair_restock": mode = 15; toggle = true; break;
+				case "toggle_gather_ore": mode = 3; toggle = true; break;
+				case "toggle_forage": mode = 5; toggle = true; break;
+				case "toggle_smelt": mode = 6; toggle = true; break;
+				case "toggle_hunt": mode = 7; toggle = true; break;
+				case "toggle_farm": mode = 8; toggle = true; break;
+				case "toggle_fish": mode = 9; toggle = true; break;
+				case "toggle_cook": mode = 17; toggle = true; break;
 				default: return "invalid_command";
 			}
 
@@ -485,6 +534,11 @@ namespace MartinBridge
 				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
 				_workModeActive = false;
 			}
+			if (_followToggleActive)
+			{
+				_httpStore?.Complete(_activeHttpId, "aborted", "superseded");
+				_followToggleActive = false;
+			}
 			if (_core.Active != null)
 			{
 				_core.AbortActive("superseded by work-mode command", out _);
@@ -498,7 +552,25 @@ namespace MartinBridge
 
 			try
 			{
-				CompanionOrders.OrderWorkMode(setup, mode);
+				if (toggle)
+				{
+					// Menu toggle semantics (CompanionRadialMenu.SetActionMode): repeating the
+					// active mode cancels to 0. The facade decides from the NPC's current
+					// HC_ActionMode on the main thread immediately before applying and reports
+					// the facts the receipt must carry (activation vs. cancellation).
+					if (!CompanionOrders.OrderWorkModeToggle(setup, mode, out int modeBefore, out int modeAfter))
+					{
+						_workModeActive = false;
+						Logger.LogWarning("command " + command + " refused: facade found no loaded ZDO");
+						return "binding_unavailable";
+					}
+					_workModeExpected = modeAfter;
+					_httpStore?.SetModeFacts(httpId, modeBefore, modeAfter);
+				}
+				else
+				{
+					CompanionOrders.OrderWorkMode(setup, mode);
+				}
 				_httpStore?.Called(httpId);
 				Logger.LogInfo($"command {command} CALLED (id={_core.BoundId}, mode={mode}) — fact of call only; "
 					+ "mode read-back is an observed ZDO fact, not proof of NPC work.");
@@ -520,6 +592,81 @@ namespace MartinBridge
 		}
 
 		/// <summary>
+		/// <summary>
+		/// Combat-stance command path (COMBAT-VOICE-02): the same guards as work mode,
+		/// then CompanionOrders.OrderCombatStance — the standard SetCombatStance path
+		/// (radial menu / stance keys). The adapter's APPLIED / ALREADY_ACTIVE /
+		/// REJECTED / UNCONFIRMED verdict is recorded in meaning via
+		/// StanceCommands.RecordOutcome; a stance set is never proof of combat
+		/// behaviour. Synchronous: no observation window is kept, so an in-flight
+		/// work-mode or follow observation is left untouched (different ZDO fields).
+		/// </summary>
+		private string StartStanceCommand(string httpId, string command)
+		{
+			int stance = StanceCommands.StanceFor(command);
+			if (stance < 0)
+			{
+				return "invalid_command";
+			}
+
+			RefreshCacheIfDue(force: true);
+			List<Candidate> candidates = StateProbe.CachedCandidates();
+			BindResult fresh = _core.Probe(candidates, _expectedName.Value, LocalOwnerId());
+
+			Player player = Player.m_localPlayer;
+			bool playerAlive = player != null && !player.IsDead();
+			if (!CommandGate.AllowCommand(fresh, playerAlive, _core.InSession, out string why))
+			{
+				Logger.LogWarning("HTTP command " + command + " refused by game guards");
+				return !_core.InSession ? "session_unavailable" : !playerAlive ? "player_unavailable" : fresh.State == BindState.Bound ? "binding_unavailable" : BindingCode(fresh.State);
+			}
+
+			List<CompanionSetup> inst = StateProbe.FindByIdInCache(_core.BoundId);
+			if (inst.Count != 1)
+			{
+				Logger.LogWarning("HTTP command " + command + " refused: bound instance count=" + inst.Count);
+				return "binding_unavailable";
+			}
+
+			CompanionSetup setup = inst[0];
+			if (!StateProbe.ValidateForCommand(setup, LocalOwnerId(), out string problem))
+			{
+				Logger.LogWarning("HTTP command " + command + " refused: " + problem);
+				return "binding_unavailable";
+			}
+
+			// Same ownership step the radial menu runs before any write (network management).
+			ZNetView nview = setup.GetComponent<ZNetView>();
+			if (nview != null && !nview.IsOwner())
+			{
+				nview.ClaimOwnership();
+			}
+
+			string code;
+			try
+			{
+				code = CompanionOrders.OrderCombatStance(setup, stance, out string stanceDetail);
+				Logger.LogInfo($"command {command} CALLED (id={_core.BoundId}, stance={stance}, result={code}"
+					+ (stanceDetail.Length > 0 ? " detail=" + stanceDetail : "") + ") — fact of call only; "
+					+ "a stance set is not proof of combat behaviour.");
+			}
+			catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
+			{
+				throw;
+			}
+			catch (Exception e)
+			{
+				Logger.LogError("command " + command + " FAILED on call: " + e.GetType().Name + ": " + e.Message);
+				return "internal_error";
+			}
+
+			ZDO zdo = nview != null ? nview.GetZDO() : null;
+			int actual = zdo != null ? zdo.GetInt("HC_CombatStance".GetStableHashCode(), StateProbe.ModeUnknown) : StateProbe.ModeUnknown;
+			string observation = actual == StateProbe.ModeUnknown ? "stance_unknown" : "stance_" + actual.ToString(CultureInfo.InvariantCulture);
+			StanceCommands.RecordOutcome(_httpStore, httpId, code, observation);
+			return null;
+		}
+
 		/// Reads HC_ActionMode back from the pinned instance. Confirms the mode was set
 		/// (terminal reason mode_confirmed) or times out (observation_window_expired).
 		/// verdict is always not_confirmed: a set mode is not proof of NPC work.
@@ -564,6 +711,59 @@ namespace MartinBridge
 			{
 				_httpStore.Complete(_activeHttpId, "not_confirmed", "observation_window_expired");
 				_workModeActive = false;
+				_activeHttpId = null;
+			}
+		}
+
+		/// <summary>
+		/// Reads the pinned instance's follow flag back. Confirms the toggle target was
+		/// applied (terminal reason follow_confirmed) or times out. verdict is always
+		/// not_confirmed: a set follow flag is not proof of follow execution.
+		/// </summary>
+		private void TickFollowToggle()
+		{
+			if (!_followToggleActive || _httpStore == null) return;
+			if (_activeHttpId == null)
+			{
+				// The record was already terminated elsewhere (e.g. the verifier's
+				// NotConfirmed) — first-terminal-wins; stop ticking.
+				_followToggleActive = false;
+				return;
+			}
+
+			CompanionSetup setup = StateProbe.FindByInstanceId(_followToggleSetup != null ? _followToggleSetup.GetInstanceID() : 0);
+			if (setup == null || setup != _followToggleSetup)
+			{
+				_httpStore.Complete(_activeHttpId, "aborted", "npc_instance_replaced");
+				_followToggleActive = false;
+				_activeHttpId = null;
+				return;
+			}
+
+			// S28-1: CompanionSetup.GetFollow is internal to Companions — read through
+			// the public facade; a failed read (unloaded/replaced) never fabricates success.
+			if (!CompanionOrders.TryReadFollow(setup, out bool following))
+			{
+				_httpStore.Complete(_activeHttpId, "aborted", "npc_instance_replaced");
+				_followToggleActive = false;
+				_activeHttpId = null;
+				return;
+			}
+			string observation = following ? "follow_on" : "follow_off";
+			_httpStore.Observe(_activeHttpId, observation, observation, null);
+
+			if (following == _followToggleExpected)
+			{
+				_httpStore.Complete(_activeHttpId, "not_confirmed", "follow_confirmed");
+				_followToggleActive = false;
+				_activeHttpId = null;
+				return;
+			}
+
+			if (Time.unscaledTime - _followToggleStart >= _followWindowS.Value)
+			{
+				_httpStore.Complete(_activeHttpId, "not_confirmed", "observation_window_expired");
+				_followToggleActive = false;
 				_activeHttpId = null;
 			}
 		}

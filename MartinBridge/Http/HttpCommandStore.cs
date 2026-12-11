@@ -13,6 +13,8 @@ namespace MartinBridge.Http
             public string Id, Command, Created, Updated;
             public string Status = "queued", Invocation = "not_called";
             public string Current, Highest, Reason, Verdict, TerminalReason;
+            public int? ModeBefore, ModeAfter;
+            public string ModeEffect;
             public PendingCommand Pending;
             public double Finished;
             public bool Terminal => Verdict != null;
@@ -20,7 +22,10 @@ namespace MartinBridge.Http
         private const double TerminalTtlSeconds = 60;
         private static readonly HashSet<string> AllowedCommands = new HashSet<string>
         {
-            "follow_player", "gather_wood", "gather_stone", "repair_restock"
+            "follow_player", "gather_wood", "gather_stone", "repair_restock",
+            "set_combat_mode_melee", "set_combat_mode_balanced", "set_combat_mode_ranged",
+            "toggle_gather_ore", "toggle_forage", "toggle_smelt", "toggle_hunt",
+            "toggle_farm", "toggle_fish", "toggle_cook"
         };
         private readonly object _sync = new object();
         private readonly Queue<PendingCommand> _queue = new Queue<PendingCommand>();
@@ -58,6 +63,9 @@ namespace MartinBridge.Http
         public ApiReply Health(string version)
         {
             lock (_sync) return new ApiReply(200, JsonCodec.Encode(JsonCodec.Map("api_version", "1", "bridge_version", version,
+                // S28-2: the four legacy ids cancel on repeat (S2.8). Pre-S2.8 Bridges
+                // do not advertise this contract; clients must fail closed before POST.
+                "legacy_toggle_contract", "repeat_cancel_v1",
                 "transport", _stopped ? "stopped" : "ready", "game_session", _session.Active ? "active" : "none",
                 "session_epoch", _session.Epoch, "world_uid", _session.Active ? _session.World.ToString(CultureInfo.InvariantCulture) : null,
                 // Explicit capability: the build emits companion.perception in this contract.
@@ -136,6 +144,22 @@ namespace MartinBridge.Http
             lock (_sync) if (_records.TryGetValue(id, out Record r) && !r.Terminal)
             { r.Current = current; r.Highest = highest; r.Reason = reason; r.Updated = Now(); }
         }
+        /// <summary>
+        /// Facts of a work-mode toggle application (mode_before/mode_after decided on the
+        /// main thread by the standard menu procedure). mode_effect tells activation
+        /// from cancellation: mode_after == 0 cancels. follow_player never calls this
+        /// and keeps all three fields null; wood/stone/repair joined the toggles (S2.8).
+        /// </summary>
+        public void SetModeFacts(string id, int modeBefore, int modeAfter)
+        {
+            if (id == null) return;
+            lock (_sync) if (_records.TryGetValue(id, out Record r) && !r.Terminal)
+            {
+                r.ModeBefore = modeBefore; r.ModeAfter = modeAfter;
+                r.ModeEffect = modeAfter == 0 ? "cancelled" : "activated";
+                r.Updated = Now();
+            }
+        }
         public void Complete(string id, string verdict, string reason)
         {
             if (id == null) return;
@@ -170,6 +194,7 @@ namespace MartinBridge.Http
             "session_epoch_at_enqueue", r.Pending.Session.Epoch, "session_epoch", r.Pending.Session.Epoch,
             "accepted_at_utc", r.Created, "created_at_utc", r.Created, "updated_at_utc", r.Updated,
             "status_url", "/v1/commands/" + r.Id, "invocation", r.Invocation,
+            "mode_before", r.ModeBefore, "mode_after", r.ModeAfter, "mode_effect", r.ModeEffect,
             "observation", r.Current == null ? null : JsonCodec.Map("current", r.Current, "highest", r.Highest, "reason", r.Reason),
             "terminal", r.Terminal ? JsonCodec.Map("verdict", r.Verdict, "reason", r.TerminalReason) : null,
             "execution_verified", false));

@@ -53,10 +53,19 @@ public class ZDO
 		_fields.TryGetValue(key, out var v) ? (bool)v : defaultValue;
 }
 
+// Valheim Character, only what CompanionOrders.OrderCombatStance checks.
+public class Character : UnityEngine.Component
+{
+	public bool Dead;
+	public bool IsDead() => Dead;
+}
+
 public class ZNetView : UnityEngine.Component
 {
 	public readonly ZDO Data = new ZDO();
+	public bool Owner = true; // network ownership gate, mirrors Valheim ZNetView.IsOwner()
 	public ZDO GetZDO() => Data;
+	public bool IsOwner() => Owner;
 }
 
 namespace Companions
@@ -65,6 +74,13 @@ namespace Companions
 	{
 		public static readonly int ActionModeHash = 1;
 		public static readonly int FollowHash = 2;
+		public static readonly int CombatStanceHash = 4;
+
+		// Same values as the real CompanionSetup.cs:114-120.
+		public const int StanceBalanced = 0;
+		public const int StancePassive = 1;
+		public const int StanceRanged = 2;
+		public const int StanceMelee = 3;
 
 		public bool Follow = true;
 		public void SetFollow(bool v) => Follow = v;
@@ -74,11 +90,40 @@ namespace Companions
 		public UnityEngine.GameObject FollowTarget;
 		public UnityEngine.GameObject Owner;
 
+		// Stance instrumentation: mirrors the real ZDO-backed accessors minus
+		// MHR_Recover.Cancel (not source-linked); StanceWrites proves whether the
+		// standard setter was reached, BreakStanceWrite simulates a failed write.
+		public bool Commandable = true;
+		public int StanceWrites;
+		public bool BreakStanceWrite;
+
+		public bool GetIsCommandable() => Commandable;
+
+		public int GetCombatStance() =>
+			GetComponent<ZNetView>()?.GetZDO()?.GetInt(CombatStanceHash) ?? 0;
+
+		public void SetCombatStance(int stance)
+		{
+			StanceWrites++;
+			if (BreakStanceWrite)
+			{
+				return;
+			}
+			GetComponent<ZNetView>()?.GetZDO()?.Set(CombatStanceHash, stance);
+		}
+
 		public void ApplyFollowMode(int mode, bool force = false)
 		{
 			AppliedModes.Add(mode);
 			FollowTarget = Follow && Owner != null ? Owner : null;
 		}
+	}
+
+	// Ownership gate used by OrderCombatStance; toggleable for tests.
+	public static class MHR_Owner
+	{
+		public static bool IsMineResult = true;
+		public static bool IsMine(UnityEngine.Component c) => IsMineResult;
 	}
 
 	public class CompanionAI : UnityEngine.Component

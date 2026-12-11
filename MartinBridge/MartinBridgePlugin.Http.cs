@@ -62,9 +62,19 @@ namespace MartinBridge
                 if (pending == null) continue;
                 try
                 {
-                    string reason = pending.Command == "follow_player"
-                        ? StartFollowTest(pending.Id)
-                        : StartWorkModeCommand(pending.Id, pending.Command);
+                    string reason;
+                    if (pending.Command == "follow_player")
+                    {
+                        reason = StartFollowTest(pending.Id);
+                    }
+                    else if (StanceCommands.IsStance(pending.Command))
+                    {
+                        reason = StartStanceCommand(pending.Id, pending.Command);
+                    }
+                    else
+                    {
+                        reason = StartWorkModeCommand(pending.Id, pending.Command);
+                    }
                     if (reason != null) _httpStore.Refuse(pending.Id, reason);
                 }
                 catch (Exception e) when (e is MissingMethodException || e is TypeLoadException)
