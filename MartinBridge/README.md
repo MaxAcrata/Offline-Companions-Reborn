@@ -71,10 +71,21 @@ Host must be `127.0.0.1:<configured port>`; use that literal URL.
 
 | Method | Path | Meaning |
 |---|---|---|
-| GET | /v1/health | transport and last published session; not gameplay success |
+| GET | /v1/health | transport and last published session; not gameplay success; includes `legacy_toggle_contract=repeat_cancel_v1` and `perception_contract` |
 | GET | /v1/state | last main-thread primitive snapshot; age >2s means stale |
-| POST | /v1/commands | enqueue only `follow_player`, optional UUID client_request_id |
+| POST | /v1/commands | enqueue one of 14 command ids (below), optional UUID client_request_id |
 | GET | /v1/commands/{command_id} | lifecycle of the HTTP command |
+
+Allowed `command` values (14):
+
+| Group | command_id |
+|---|---|
+| Follow toggle | `follow_player` |
+| Work toggles (legacy, S2.8) | `gather_wood`, `gather_stone`, `repair_restock` |
+| Combat stances (SET, not toggle) | `set_combat_mode_melee`, `set_combat_mode_balanced`, `set_combat_mode_ranged` |
+| Work toggles (menu) | `toggle_gather_ore`, `toggle_forage`, `toggle_smelt`, `toggle_hunt`, `toggle_farm`, `toggle_fish`, `toggle_cook` |
+
+Unknown ids return `400 invalid_command`. Work toggles use menu semantics (repeat of the active mode cancels to ActionMode 0) and set receipt facts `mode_before` / `mode_after` / `mode_effect`. Stances read back as `stance_0|2|3`. Follow reads back as `follow_on` / `follow_off`.
 
 ```powershell
 $headers = @{ Authorization = 'Bearer ' + $localSecret }

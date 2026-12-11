@@ -125,6 +125,10 @@ Remove-Item Env:MARTINBRIDGE_TOKEN
 
 ## Текстовые команды B-2a
 
+Актуальный словарь игровых действий (14 id / 14 фраз) — `martin_integration/catalog.py`
+(вкладка GUI «Игровые команды (14 действий)»). Раздел ниже описывает **только**
+CLI-путь `martin_ai.text_commands` этапа B-2a.
+
 | Полная фраза | API-команда |
 | --- | --- |
 | Мартин, за мной | follow_player |
