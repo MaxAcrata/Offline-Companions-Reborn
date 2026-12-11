@@ -1,0 +1,34 @@
+#!/bin/sh
+# post-commit — MARTIN-BRIDGE-CONTEXT-02 only.
+# After every commit: sync sources + bridge-contract into Martin Unified and
+# Martin-Bridge-Mock (no C# build by default; set PUBLISH_BRIDGE_BUILD=1 to build).
+#
+# Installed by scripts/install-git-hooks.ps1 into the shared git hooks dir
+# (this repo uses worktrees, so hooks live in the common .git/hooks).
+
+set -eu
+
+toplevel=$(git rev-parse --show-toplevel 2>/dev/null || true)
+case "$toplevel" in
+  *MARTIN-BRIDGE-CONTEXT-02*) ;;
+  *) exit 0 ;;
+esac
+
+root="$toplevel"
+script="$root/scripts/publish-bridge.ps1"
+if [ ! -f "$script" ]; then
+  echo "post-commit: skip, missing $script" >&2
+  exit 0
+fi
+
+args="-SkipBuild"
+if [ "${PUBLISH_BRIDGE_BUILD:-0}" = "1" ]; then
+  args=""
+fi
+
+echo "post-commit: publish-bridge $args" >&2
+# shellcheck disable=SC2086
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script" $args \
+  || echo "post-commit: publish-bridge FAILED (commit kept; fix and re-run scripts/publish-bridge.ps1)" >&2
+
+exit 0
