@@ -5,8 +5,8 @@ from pathlib import Path
 
 from martin_integration.catalog import lookup_command_id, normalize
 
-from .chasm_memory_policy import HomeError, read_json
-from .chasm_memory_store import atomic_json
+from .state_policy import HomeError, read_json
+from .state_store import STATE_NAME, atomic_json
 
 MODES = {"off": "Выключен", "rare": "Редкий", "moderate": "Умеренный"}
 # Original examples authored for this project, not copied from external corpora.
@@ -48,7 +48,7 @@ DISABLED = (
 
 
 def settings_path(project):
-    return Path(project) / ".chasm-memory-a7/humor-settings.json"
+    return Path(project) / STATE_NAME / "humor-settings.json"
 
 
 def load(project):

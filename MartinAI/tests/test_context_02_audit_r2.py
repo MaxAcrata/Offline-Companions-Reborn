@@ -187,14 +187,14 @@ def test_player_health_answer_uses_validated_player_numbers():
     facts = _facts(_state(player={"health": 85, "max_health": 100}, health=24))
     text = factual_queries.render("player_health", facts)
     assert "85" in text and "100" in text and "85%" in text
-    assert "24" not in text
+    assert "24" not in text.partition(" Источник: Bridge, проверка ")[0]
 
 
 def test_player_health_answer_never_borrows_martin_numbers():
     facts = _facts(_state(health=24, max_health=100))
     text = factual_queries.render("player_health", facts)
     assert "не передаёт" in text or "не вижу" in text
-    assert "24" not in text
+    assert "24" not in text.partition(" Источник: Bridge, проверка ")[0]
 
 
 # --- player health claims ----------------------------------------------------

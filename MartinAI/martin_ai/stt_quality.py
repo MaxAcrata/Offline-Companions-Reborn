@@ -10,15 +10,15 @@ from array import array
 from dataclasses import replace
 from pathlib import Path
 
-from .chasm_memory_policy import HomeError, read_json
-from .chasm_memory_store import atomic_json
+from .state_policy import HomeError, read_json
+from .state_store import STATE_NAME, atomic_json
 
 PROFILES = {"baseline": "Обычный RU", "noise": "Шум RU (проверка)"}
 MIN_AUDIO_S = 0.30
 
 
 def profile_path(project):
-    return project / ".chasm-memory-a7/stt-profile.json"
+    return project / STATE_NAME / "stt-profile.json"
 
 
 def load_profile(path):
@@ -39,6 +39,7 @@ def load_profile(path):
 def save_profile(path, name):
     if not isinstance(name, str) or name not in PROFILES:
         raise HomeError("invalid_stt_profile")
+    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(path, {"schema_version": 1, "profile": name})
 
 

@@ -1,9 +1,9 @@
 """A12 memory speech proxy: text only, no audio/model imports or game writes."""
 
-from .character_launcher import state_root
-from .chasm_memory_store import atomic_json
 from .dialogue_speech import speech_settings
+from .launcher import state_root
 from .persona_speech import spoken_for_display
+from .state_store import atomic_json
 
 
 class RemoteSpeech:

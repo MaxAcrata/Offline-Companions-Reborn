@@ -9,8 +9,8 @@ import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .chasm_memory_policy import HomeError
 from .client import _reject_constant, _strict_object
+from .state_policy import HomeError
 
 MAX_BYTES = 1024 * 1024
 MAX_INPUT_CHARS = 64000

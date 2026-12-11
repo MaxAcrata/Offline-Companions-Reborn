@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from .chasm_facts import contains_known_secret
+from .secrets import contains_known_secret
 
 # ---------------------------------------------------------------------------
 # Decisions
@@ -140,6 +140,8 @@ _ONGOING_ACTION_STEMS = {
         "пилю",
         "пилить",
         "заготавлива",
+        "собираю",
+        "собираем",
     ),
     "combat": (
         "атакую",
@@ -427,7 +429,7 @@ def _provenance_covered(clauses: list[str]) -> set[int]:
 # as unverified. Substring stems here are deliberately permissive: they can
 # only *relax* rejection when authoritative telemetry corroborates activity.
 _EVIDENCE_TOPICS = {
-    "gather": ("дерев", "руб", "топор", "камен", "кирк", "добыч", "руд"),
+    "gather": ("дерев", "древес", "руб", "топор", "камен", "кирк", "добыч", "руд"),
     "combat": (
         "бой",
         "битв",
@@ -544,7 +546,10 @@ def has_unverified_action_claim(
             # G02: completed work is never corroborated by activity telemetry.
             if _stem_match(normalized, _COMPLETION_CLAIM_STEMS):
                 return True
-            if _stem_match(normalized, _ACTION_CLAIM_STEMS):
+            gathering = _stem_match(
+                normalized, ("собираю", "собираем")
+            ) and "gather" in _clause_topics(normalized)
+            if gathering or _stem_match(normalized, _ACTION_CLAIM_STEMS):
                 if _ongoing_claim_corroborated(normalized, evidence or frozenset()):
                     continue
                 return True

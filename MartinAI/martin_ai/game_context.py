@@ -104,6 +104,7 @@ CONTEXT_LOSS_CODES = frozenset(
         "previous_outcome_unknown_choose_new_conversation",
         "local_unavailable_no_retry",
         "local_http_error",
+        "http_error",
         "bridge_client_required",
     }
 )

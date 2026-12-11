@@ -3,8 +3,8 @@
 from tkinter import messagebox, simpledialog, ttk
 
 from . import engine_settings as engines
-from .chasm_memory_policy import HomeError
 from .gui_clipboard import ClipboardActions
+from .state_policy import HomeError
 
 
 class EngineDialog(simpledialog.Dialog):

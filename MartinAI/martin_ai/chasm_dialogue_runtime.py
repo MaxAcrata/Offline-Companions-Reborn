@@ -216,10 +216,11 @@ class Backends:
             engine = load(self.project)
             cloud = engine["mode"] == "openai"
             magnitude = engine["mode"] == "magnitude"
+            lora = engine["mode"] == "lora"
             api_key = get_key() if cloud else None
             chasm_exe, llama_exe, model = (
                 verify_assets(self.project, self.tools, local=False)
-                if cloud or magnitude
+                if cloud or magnitude or lora
                 else verify_assets(self.project, self.tools)
             )
             tasklist = Path(os.environ["SystemRoot"]) / "System32/tasklist.exe"
@@ -310,6 +311,15 @@ class Backends:
                             if time.monotonic() >= deadline:
                                 raise HomeError("magnitude_unavailable")
                             time.sleep(0.5)
+                    elif lora:
+                        # Offline HF base + PEFT adapter served as a loopback
+                        # OpenAI-shaped endpoint; no GGUF, no download, no cloud.
+                        from .lora_relay import build as build_lora_relay
+
+                        relay = stack.enter_context(
+                            build_lora_relay(self.llm_port, on_error=self.on_notice)
+                        )
+                        env["CHASM_LLM_ENDPOINT"] = relay.endpoint
                     else:
                         llama = start(
                             llama_exe,

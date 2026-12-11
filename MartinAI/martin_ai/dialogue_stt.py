@@ -10,8 +10,8 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .character_launcher import load_settings, state_root, verify_combat
-from .chasm_memory_policy import HomeError, bound
+from .launcher import load_settings, state_root, verify_combat
+from .state_policy import HomeError, bound
 from .stt_quality import RussianTranscriber, load_profile, profile_path
 
 PROJECT = Path(__file__).resolve().parents[1]

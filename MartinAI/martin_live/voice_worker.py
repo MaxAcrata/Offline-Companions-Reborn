@@ -42,13 +42,13 @@ def bootstrap():
     if not COMBAT.is_absolute() or not COMBAT.is_dir():
         raise ValueError("invalid_voice_runtime")
     manifest = json.loads(
-        (PROJECT / "chasm/A7_COMBAT_COMPAT.json").read_text(encoding="utf-8")
+        (PROJECT.parent / "combat-compat.json").read_text(encoding="utf-8")
     )
     for name, expected in manifest["sha256"].items():
         if hashlib.sha256((COMBAT / name).read_bytes()).hexdigest() != expected:
             raise ValueError("combat_files_changed")
     assets = json.loads(
-        (PROJECT / "chasm/A12_ASSETS_LOCK.json").read_text(encoding="utf-8")
+        (PROJECT / "voice-assets-lock.json").read_text(encoding="utf-8")
     )
     for name, expected in assets.items():
         if hashlib.sha256((COMBAT / name).read_bytes()).hexdigest() != expected:
@@ -169,7 +169,7 @@ class Worker:
         # Environment variable name; no secret value in source.
         self.cfg.command_bridge_token_env = "MARTINBRIDGE_TOKEN"  # nosec B105
         self.cfg.command_bridge_port = config["port"]
-        self.cfg.output_dir = str(PROJECT / ".chasm-memory-a7/dialogue-recordings")
+        self.cfg.output_dir = str(PROJECT / ".martin-state/dialogue-recordings")
         self.cfg.output_device = config.get("output_device")
         mode = config["tts"]
         if mode == "piper":

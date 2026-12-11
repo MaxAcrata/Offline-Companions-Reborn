@@ -575,7 +575,7 @@ def test_factual_routing_still_deterministic_and_unchanged():
     # PLAYER's numbers; Martin's own 24 stays a separate subject.
     text = factual_queries.render("player_health", facts)
     assert "85" in text and "100" in text
-    assert "24" not in text
+    assert "24" not in text.partition(" Источник: Bridge, проверка ")[0]
 
 
 def test_player_health_question_still_refuses_without_player_telemetry():
@@ -583,7 +583,7 @@ def test_player_health_question_still_refuses_without_player_telemetry():
     facts = _facts(_state(health=24, max_health=100))
     text = factual_queries.render("player_health", facts)
     assert "не передаёт" in text or "не вижу" in text
-    assert "24" not in text
+    assert "24" not in text.partition(" Источник: Bridge, проверка ")[0]
 
 
 @pytest.mark.parametrize(
@@ -603,7 +603,8 @@ def test_player_health_question_refuses_invalid_player_health(player):
     facts = _facts(_state(player=player, health=24, max_health=100))
     text = factual_queries.render("player_health", facts)
     assert "не передаёт" in text or "не вижу" in text
-    assert "24" not in text and "85" not in text
+    answer = text.partition(" Источник: Bridge, проверка ")[0]
+    assert "24" not in answer and "85" not in answer
 
 
 def test_factual_enemy_answer_uses_same_validated_perception():

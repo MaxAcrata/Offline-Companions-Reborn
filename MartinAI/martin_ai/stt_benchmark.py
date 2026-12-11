@@ -13,9 +13,9 @@ import time
 from importlib.metadata import version
 from pathlib import Path
 
-from .character_launcher import load_settings, verify_combat
-from .chasm_memory_policy import HomeError, bound, read_json
-from .chasm_memory_store import atomic_json
+from .launcher import load_settings, verify_combat
+from .state_policy import HomeError, bound, read_json
+from .state_store import atomic_json
 from .stt_quality import PROFILES, RussianTranscriber, options_for
 from .voice_dialogue import VoiceAdmission
 

@@ -14,16 +14,16 @@ from tkinter import messagebox, ttk
 
 from . import engine_settings as engines
 from . import speech_engine as tts_engines
-from .character_launcher import (
+from .game_context import CONTEXT_LOSS_CODES
+from .gui_clipboard import ClipboardActions
+from .launcher import (
     any_voice_gui,
     bridge_credentials,
     load_settings,
     state_root,
 )
-from .chasm_memory_policy import HomeError, read_json
-from .chasm_memory_store import atomic_json, home_lock
-from .game_context import CONTEXT_LOSS_CODES
-from .gui_clipboard import ClipboardActions
+from .state_policy import HomeError, read_json
+from .state_store import atomic_json, home_lock
 from .stt_quality import PROFILES, load_profile, profile_path, save_profile
 from .ui_state import (
     choice_for,
@@ -76,15 +76,31 @@ class Panel:
         self.stage_since = time.monotonic()
         self.last_stage_title = ""
         self.choice = None
-        self.quality_profile = load_profile(profile_path(PROJECT))
-        self.engine_settings = engines.load(PROJECT)
-        self.tts_mode = tts_engines.load(PROJECT)["mode"]
         self.engine_testing = False
+        # A new selection remains provisional until the engine reports readiness.
+        self.engine_rollback = None
+        self.engine_restore_pending = False
         self.last_rejected_utterance = None
         self.phase_history = []
         self.admission = VoiceAdmission()
         self.secret = None
+        # Prepare the state root before ANY setting is read: on the first start
+        # after the move the saved values only exist as read-only legacy copies.
         base = state_root(PROJECT)
+        self.quality_profile = load_profile(profile_path(PROJECT))
+        self.engine_settings = engines.load(PROJECT)
+        startup_engine_error = None
+        if (
+            os.environ.get("MARTIN_START_ENGINE") == "magnitude"
+            and self.engine_settings["mode"] != "magnitude"
+        ):
+            try:
+                self.save_engine_switch(
+                    dict(self.engine_settings, mode="magnitude", cloud_consent=False)
+                )
+            except (HomeError, OSError):
+                startup_engine_error = "Не удалось сохранить выбор Magnitude."
+        self.tts_mode = tts_engines.load(PROJECT)["mode"]
         self.path = base / "voice-dialogue-settings.json"
         self.status_path = base / "a9-gui-status.json"
         self.last_snapshot = None
@@ -102,6 +118,8 @@ class Panel:
         except HomeError:
             pass
         self.build()
+        if startup_engine_error:
+            self.say("Система", startup_engine_error)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.report_callback_exception = lambda *_: self.show_error(
             "local_runtime_error"
@@ -141,6 +159,9 @@ class Panel:
         if not 0 <= index < len(engines.MODES):
             return
         mode = list(engines.MODES)[index]
+        if mode == "lora":
+            self.apply_lora_engine()
+            return
         candidate = dict(
             self.engine_settings, mode=mode, cloud_consent=mode == "openai"
         )
@@ -153,8 +174,7 @@ class Panel:
                     (
                         "В OpenAI будут передаваться текст вопросов, "
                         "история разговора, "
-                        "карточка Martin, факты, дневник и игровой контекст, "
-                        "в том числе при ручной рефлексии.\n\n"
+                        "карточка Martin и проверенный игровой контекст.\n\n"
                         "Аудио остаётся локальным. Запросы платные. "
                         "Автоматического перехода между движками и повторов нет.\n\n"
                         "Включить OpenAI и перезапустить backend с сохранением памяти?"
@@ -165,14 +185,13 @@ class Panel:
                         list(engines.MODES).index(self.engine_settings["mode"])
                     )
                     return
-            engines.save(PROJECT, candidate)
+            self.save_engine_switch(candidate)
         except (HomeError, OSError) as error:
             self.engine_combo.current(
                 list(engines.MODES).index(self.engine_settings["mode"])
             )
             self.say("Система", engines.public_error(str(error)))
             return
-        self.engine_settings = candidate
         self.say(
             "Система",
             "Выбран движок: "
@@ -181,8 +200,225 @@ class Panel:
         )
         self.reconnect()
 
+    def save_engine_switch(self, candidate):
+        engines.save(PROJECT, candidate)
+        self.engine_rollback = {
+            "previous": dict(self.engine_settings),
+            "mode": candidate["mode"],
+        }
+        self.engine_settings = candidate
+
+    def open_kto(self):
+        """Open the separate KTO window (mock/dry-run only, one window per panel)."""
+        if self.closing:
+            return None
+        window = getattr(self, "kto_window", None)
+        if window is not None and window.winfo_exists():
+            window.lift()
+            window.focus_set()
+            return window
+        from .kto_gui import KtoWindow
+
+        self.kto_window = KtoWindow(
+            self.root,
+            write=self.write,
+            on_close=self.kto_window_closed,
+            on_state=self.kto_state_changed,
+            on_cycle_result=self.kto_cycle_result,
+        )
+        self.kto_window.lift()
+        return self.kto_window
+
+    def kto_cycle_result(self, line):
+        # The main panel can still deliver this event after the KTO window closes.
+        self.emit("kto", "cycle_result", line)
+
+    def kto_window_closed(self, _window=None):
+        self.kto_window = None
+
+    def kto_state_changed(self, enabled):
+        self.kto_state.set(
+            "KTO включён: ручной mock-цикл доступен"
+            if enabled
+            else "KTO выключен: цикл не запускается, фоновых задач нет"
+        )
+
+    def close_kto(self):
+        window = getattr(self, "kto_window", None)
+        self.kto_window = None
+        if window is not None:
+            try:
+                if window.winfo_exists():
+                    window.destroy()
+            except tk.TclError:
+                pass
+
+    def engine_model_label(self):
+        mode = self.engine_settings["mode"]
+        if mode == "openai":
+            return "OpenAI: " + self.engine_settings["model"]
+        if mode == "lora":
+            return (
+                "Qwen3.5-4B + Martin LoRA · офлайн база + PEFT-адаптер "
+                "(без скачиваний, без облака)"
+            )
+        return engines.MODES.get(mode, mode)
+
+    def apply_lora_engine(self):
+        """Explicit opt-in for the offline base + Martin LoRA adapter profile.
+
+        Files, adapter metadata and the Python runtime are checked *before* the
+        working backend is stopped, in a worker thread. Nothing is switched when
+        the check fails; the previous engine stays selected and running.
+        """
+        if not messagebox.askyesno(
+            "Qwen3.5-4B + Martin LoRA",
+            (
+                "Локальный движок: базовая модель Qwen3.5-4B и PEFT-адаптер Martin "
+                "загружаются офлайн, без скачиваний и без облачной подмены.\n\n"
+                "Проверка выполняется до переключения. Если файлы, метаданные "
+                "адаптера или окружение не подходят, работавший движок сохраняется.\n\n"
+                "Переключить движок и перезапустить backend с сохранением памяти?"
+            ),
+            parent=self.root,
+        ):
+            self.restore_engine_combo()
+            return False
+        self.engine_testing = True
+        self.write("LoRA: проверка профиля Qwen3.5-4B + Martin LoRA…")
+
+        def work():
+            from .lora_engine import inspect
+
+            try:
+                payload = inspect().to_dict()
+            except Exception:  # noqa: BLE001 - a broken environment is reported, not raised
+                payload = {"ok": False, "code": "lora_runtime_failed", "detail": ""}
+            self.emit("lora_engine", "ok" if payload.get("ok") else "error", payload)
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def restore_engine_combo(self):
+        try:
+            self.engine_combo.current(
+                list(engines.MODES).index(self.engine_settings["mode"])
+            )
+        except ValueError:  # pragma: no cover - saved mode always exists
+            pass
+
+    def lora_preflight_result(self, kind, payload):
+        """Finish (or refuse) the LoRA switch once the preflight is back."""
+        self.engine_testing = False
+        if getattr(self, "closing", False):
+            return False
+        payload = payload if isinstance(payload, dict) else {}
+        if kind != "ok":
+            code = str(payload.get("code") or "lora_runtime_failed")
+            detail = str(payload.get("detail") or "")
+            self.restore_engine_combo()
+            self.write(
+                "LoRA: профиль не применён — "
+                + code
+                + (" (" + detail + ")" if detail else "")
+            )
+            self.say(
+                "Система",
+                engines.public_error(code)
+                + " Работавший движок сохранён; автоматической загрузки нет.",
+            )
+            return False
+        candidate = dict(self.engine_settings, mode="lora", cloud_consent=False)
+        try:
+            self.save_engine_switch(candidate)
+        except (HomeError, OSError):
+            self.restore_engine_combo()
+            self.say("Система", "Не удалось сохранить выбор движка; прежний сохранён.")
+            return False
+        adapter = payload.get("adapter") or {}
+        self.write(
+            "LoRA: профиль совместим ("
+            + str(adapter.get("peft_type", "LORA"))
+            + ", r="
+            + str(adapter.get("rank", "-"))
+            + ", alpha="
+            + str(adapter.get("alpha", "-"))
+            + "); загрузка base+adapter начнётся при переподключении."
+        )
+        self.say(
+            "Система",
+            "Выбран движок: "
+            + engines.MODES["lora"]
+            + ". Переподключаюсь; при ошибке запуска вернётся прежний движок.",
+        )
+        self.reconnect()
+        return True
+
+    def rollback_engine_start(self, code):
+        """Put the previous engine back when the new profile could not start."""
+        pending = getattr(self, "engine_rollback", None)
+        if (
+            pending is None
+            or getattr(self, "closing", False)
+            or getattr(self, "restarting", False)
+        ):
+            return False
+        self.engine_rollback = None
+        previous = pending["previous"]
+        try:
+            engines.save(PROJECT, previous)
+        except (HomeError, OSError):
+            self.show_error(code)
+            self.say("Система", "Не удалось сохранить прежний движок.")
+            return True
+
+        self.engine_settings = previous
+        self.engine_restore_pending = True
+        self.restore_engine_combo()
+        self.say(
+            "Система",
+            engines.public_error(code) + " Запускаю прежний движок.",
+        )
+        self.write("Движок: запуск не удался (" + code + "), начинаю откат.")
+        self.reconnect()
+        return True
+
+    def lora_smoke_result(self, kind, payload):
+        """Report the synthetic generation and the loaded-adapter evidence."""
+        payload = payload if isinstance(payload, dict) else {}
+        if kind == "ok":
+            modules = payload.get("lora_modules")
+            self.say(
+                "Система",
+                "Qwen3.5-4B + Martin LoRA: адаптер загружен (LoRA-слоёв: "
+                + str(modules if modules is not None else "н/д")
+                + ", r="
+                + str(payload.get("rank", "-"))
+                + ", alpha="
+                + str(payload.get("alpha", "-"))
+                + "). Тестовая генерация получена, "
+                + str(payload.get("reply_chars", 0))
+                + " символов. Игровой контекст не отправлялся.",
+            )
+            self.write(
+                "LoRA: проверка пройдена · lora_modules="
+                + str(modules)
+                + " · r="
+                + str(payload.get("rank"))
+                + " · alpha="
+                + str(payload.get("alpha"))
+            )
+            return True
+        code = str(payload.get("code") or "lora_runtime_failed")
+        self.say("Система", engines.public_error(code))
+        self.write("LoRA: проверка не пройдена — " + code)
+        return False
+
     def test_engine(self):
         if not self.engine_idle():
+            return
+        if self.engine_settings["mode"] == "lora":
+            self.test_lora_engine()
             return
         try:
             key = engines.get_key()
@@ -227,6 +463,35 @@ class Panel:
                 self.emit("engine_test", "error", engines.public_error(str(error)))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def test_lora_engine(self):
+        """Short synthetic generation with proof that the adapter is attached."""
+        if not messagebox.askyesno(
+            "Проверка Qwen3.5-4B + Martin LoRA",
+            (
+                "Загрузить базовую модель и PEFT-адаптер в отдельном процессе "
+                "и выполнить одну короткую синтетическую генерацию?\n\n"
+                "Проверка занимает память и время. При неудаче дочерний процесс "
+                "останавливается; движок, память и история не меняются."
+            ),
+            parent=self.root,
+        ):
+            return False
+        self.engine_testing = True
+        self.write("LoRA: проверочная генерация в отдельном процессе…")
+
+        def work():
+            from .lora_engine import smoke
+
+            try:
+                self.emit("lora_smoke", "ok", smoke())
+            except HomeError as error:
+                self.emit("lora_smoke", "error", {"code": str(error)})
+            except Exception:  # noqa: BLE001 - a broken child is reported, not raised
+                self.emit("lora_smoke", "error", {"code": "lora_runtime_failed"})
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
 
     def load_microphone(self):
         if self.path.exists():
@@ -364,6 +629,14 @@ class Panel:
             value="OpenAI: " + self.engine_settings["model"]
         )
         ttk.Label(body, textvariable=self.engine_model_text).pack(anchor="w")
+        kto_row = ttk.Frame(body)
+        kto_row.pack(fill="x", pady=(0, 8))
+        self.kto_button = ttk.Button(
+            kto_row, text="KTO · обучение (mock)", command=self.open_kto
+        )
+        self.kto_button.pack(side="left")
+        self.kto_state = tk.StringVar(value="KTO: mock/dry-run, без фоновых задач")
+        ttk.Label(kto_row, textvariable=self.kto_state).pack(side="left", padx=8)
         tts_row = ttk.Frame(body)
         tts_row.pack(fill="x", pady=(0, 8))
         ttk.Label(tts_row, text="Озвучивание:").pack(side="left", padx=(0, 6))
@@ -743,8 +1016,23 @@ class Panel:
             if source[1] != self.memory_generation:
                 return
             source = "memory"
+        if source == "kto" and kind == "cycle_result":
+            if not self.closing:
+                self.write(value)
+            return
         if source == "memory":
-            if kind == "prompt" and not self.closing and not self.restarting:
+            if kind == "engine_ready":
+                if (
+                    not self.closing
+                    and not self.restarting
+                    and value == self.engine_settings["mode"]
+                ):
+                    self.engine_rollback = None
+                    if getattr(self, "engine_restore_pending", False):
+                        self.engine_restore_pending = False
+                        self.say("Система", "Прежний движок восстановлен.")
+                        self.write("Движок: прежний режим снова готов.")
+            elif kind == "prompt" and not self.closing and not self.restarting:
                 self.mode = "dialogue"
                 self.admission.ready = True
             elif kind == "choice" and not self.closing and not self.restarting:
@@ -838,11 +1126,25 @@ class Panel:
                     and self.mode not in {"stopping", "stopped"}
                 ):
                     self.apply_game_context(value)
+            elif kind == "engine_start_error":
+                if not self.closing and not self.restarting:
+                    if self.rollback_engine_start(value):
+                        return
+                    self.engine_restore_pending = False
+                    self.show_error(value)
             elif kind == "error":
                 if value in CONTEXT_LOSS_CODES:
                     self.invalidate_game_context()
                 self.show_error(value)
             elif kind == "stopped":
+                if (
+                    value != 0
+                    and not self.error_code
+                    and self.rollback_engine_start("backend_exited_see_private_logs")
+                ):
+                    return
+                if not self.restarting:
+                    self.engine_restore_pending = False
                 self.invalidate_game_context()
                 self.mode = "stopped"
                 self.admission.ready = False
@@ -860,6 +1162,12 @@ class Panel:
             self.engine_testing = False
             if not self.closing:
                 self.say("Система", value)
+        elif source == "lora_engine":
+            self.lora_preflight_result(kind, value)
+        elif source == "lora_smoke":
+            self.engine_testing = False
+            if not self.closing:
+                self.lora_smoke_result(kind, value)
         elif source == "devices":
             self.scanning = False
             if kind == "ok":
@@ -1090,8 +1398,12 @@ class Panel:
         self.tts_combo.configure(state="readonly" if engine_idle else "disabled")
         self.tts_apply.configure(state="normal" if engine_idle else "disabled")
         self.engine_combo.configure(state="readonly" if engine_idle else "disabled")
+        self.engine_model_text.set(self.engine_model_label())
         for button in (self.engine_apply, self.engine_setup, self.engine_test):
             button.configure(state="normal" if engine_idle else "disabled")
+        kto_button = getattr(self, "kto_button", None)
+        if kto_button is not None:
+            kto_button.configure(state="disabled" if self.closing else "normal")
         self.speech_button.configure(state="normal" if ready else "disabled")
         self.stop_button.configure(state="normal" if ready else "disabled")
         for button in self.choice_buttons:
@@ -1163,10 +1475,18 @@ class Panel:
         if self.closing:
             return
         self.closing = True
+        pending = getattr(self, "engine_rollback", None)
+        if pending is not None:
+            try:
+                engines.save(PROJECT, pending["previous"])
+                self.engine_rollback = None
+            except (HomeError, OSError):
+                self.write("Не удалось восстановить выбор движка при закрытии.")
         self.restarting = False
         self.starting = False
         self.start_ticket += 1
         self.admission.ready = False
+        self.close_kto()
         self.voice.stop()
         self.memory.stop()
 

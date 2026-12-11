@@ -11,9 +11,10 @@ from pathlib import Path
 from martin_live.audio_identity import same_identity, valid_identity
 
 from . import audio_devices, speech_engine
-from .character_launcher import load_settings, verify_combat
-from .chasm_memory_policy import HomeError
 from .dialogue_speech import speech_settings
+from .launcher import load_settings, verify_combat
+from .state_policy import HomeError
+from .state_store import STATE_NAME
 from .voice_dialogue import (
     PROJECT,
     child_environment,
@@ -165,7 +166,7 @@ class UnifiedProcess:
         try:
             settings = load_settings(PROJECT)
             verify_combat(PROJECT, Path(settings["voice_project"]))
-            speech = speech_settings(PROJECT / ".chasm-memory-a7/speech-settings.json")
+            speech = speech_settings(PROJECT / STATE_NAME / "speech-settings.json")
             output = audio_devices.load(PROJECT, legacy_device=speech["output_device"])
             target = (
                 audio_devices.resolve(output, audio_devices.probe_outputs())
@@ -182,7 +183,7 @@ class UnifiedProcess:
             # every launch so the file stays bounded.
             stderr_log = None
             with contextlib.suppress(OSError):
-                stderr_log = open(PROJECT / ".chasm-memory-a7/voice-worker.log", "wb")
+                stderr_log = open(PROJECT / STATE_NAME / "voice-worker.log", "wb")
             self.stderr_log = stderr_log
             self.process = subprocess.Popen(  # nosec B603
                 [runtime_python(), "-u", str(PROJECT / "martin_live/voice_worker.py")],

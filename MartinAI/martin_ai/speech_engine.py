@@ -12,9 +12,9 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
-from .chasm_memory_policy import HomeError, read_json
-from .chasm_memory_store import atomic_json
 from .speech_styles import PROFILES, synthesis_request
+from .state_policy import HomeError, read_json
+from .state_store import atomic_json
 
 MODES = {
     "piper": "Piper · локально",
@@ -29,7 +29,7 @@ MAX_REPLY_BYTES = MAX_PCM_BYTES * 4 // 3 + 1024
 
 
 def settings_path(project):
-    from .character_launcher import state_root
+    from .launcher import state_root
 
     return state_root(project) / "speech-engine-settings.json"
 
@@ -77,9 +77,9 @@ def save(project, mode, profile="neutral"):
         raise HomeError("invalid_speech_engine_settings")
     if mode in SILERO_SPEAKERS and not available(project):
         raise HomeError("silero_runtime_missing")
-    atomic_json(
-        settings_path(project), {"schema_version": 1, "mode": mode, "profile": profile}
-    )
+    path = settings_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json(path, {"schema_version": 1, "mode": mode, "profile": profile})
 
 
 def decode_audio(reply):

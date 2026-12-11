@@ -7,9 +7,8 @@ from unittest.mock import Mock
 import pytest
 import test_factual_a133 as factual_fixtures
 
-from martin_ai import character_launcher, persona_examples, persona_profile, unified_gui
-from martin_ai.chasm_dialogue import PersistentDialogue
-from martin_ai.chasm_memory_policy import HomeError, Identity
+from martin_ai import persona_examples, persona_profile, unified_gui
+from martin_ai.chasm_memory_policy import HomeError
 from martin_ai.chasm_memory_store import atomic_json
 
 verified_session = factual_fixtures.session
@@ -49,16 +48,16 @@ def test_selection_persists_utf8_without_bom(tmp_path):
     )
 
 
-def test_frozen_child_mode_wins_over_later_gui_preference(tmp_path):
+def test_frozen_child_mode_wins_over_later_gui_preference(tmp_path, monkeypatch):
+    from martin_ai.dialogue import card_mode
+
     persona_profile.save(tmp_path, "legacy")
-    assert persona_profile.memory_arguments(
-        tmp_path, {persona_profile.ENVIRONMENT_KEY: "persona"}
-    ) == ["--memory-only", "--candidate"]
-    assert persona_profile.memory_arguments(tmp_path, {}) == ["--memory-only"]
-    with pytest.raises(HomeError):
-        persona_profile.memory_arguments(
-            tmp_path, {persona_profile.ENVIRONMENT_KEY: "unknown"}
-        )
+    assert card_mode(tmp_path) == "legacy"
+    monkeypatch.setenv(persona_profile.ENVIRONMENT_KEY, "persona")
+    assert card_mode(tmp_path) == "persona"
+    monkeypatch.setenv(persona_profile.ENVIRONMENT_KEY, "unknown")
+    with pytest.raises(HomeError, match="invalid_persona_profile_settings"):
+        card_mode(tmp_path)
 
 
 def panel():
@@ -143,44 +142,51 @@ def test_failed_save_does_not_change_selected_profile(monkeypatch):
     p.reconnect.assert_not_called()
 
 
-def test_each_card_has_its_own_facts_and_preserves_other_home(tmp_path):
-    from martin_ai.chasm_facts import FactStore
+def _dialogue(tmp_path, mode):
+    from martin_ai.dialogue import Dialogue
+    from martin_ai.state_policy import Identity
+    from martin_ai.state_store import StateRoot
 
     ident = Identity("synthetic-world", "synthetic-npc")
-    legacy = character_launcher.PermanentHomes(tmp_path)
-    persona = character_launcher.CandidateHomes(tmp_path)
-    legacy.initialize(ident)
-    old = FactStore(legacy, ident)
-    old.remember("key", "legacy-value")
-    before = old.path.read_bytes()
-    persona.initialize(ident)
-    new = FactStore(persona, ident)
-    new.remember("key", "persona-value")
-    assert new.recall("key")["value"] == "persona-value"
-    assert old.path.read_bytes() == before
-    assert old.recall("key")["value"] == "legacy-value"
+    state = StateRoot(tmp_path)
+    state.initialize(ident)
+    engine = Mock(context_size=4096, answer_reserve=448, count_tokens=lambda m: 1)
+    return Dialogue(state, ident, Mock(), engine, tmp_path), ident
+
+
+def test_each_card_keeps_its_own_history_file(tmp_path):
+    from martin_ai.dialogue_store import HistoryStore
+    from martin_ai.state_store import StateRoot
+
+    _, ident = _dialogue(tmp_path, "persona")
+    state = StateRoot(tmp_path)
+    persona_file = HistoryStore(state.home(ident), "persona")
+    legacy_file = HistoryStore(state.home(ident), "legacy")
+    assert persona_file.path != legacy_file.path
+    persona_file.append("вопрос", "ответ карточки persona")
+    assert legacy_file.load() == []
+    assert persona_file.load()[-1] == {
+        "role": "assistant",
+        "content": "ответ карточки persona",
+    }
 
 
 def test_legacy_card_never_receives_persona_selector_examples(tmp_path, monkeypatch):
-    ident = Identity("synthetic-world", "synthetic-npc")
-    homes = character_launcher.PermanentHomes(tmp_path)
-    homes.initialize(ident)
-    d = PersistentDialogue(homes, ident, Mock(), Mock())
+    monkeypatch.setenv("MARTIN_PERSONA_PROFILE", "legacy")
+    d, _ = _dialogue(tmp_path, "legacy")
     selector = Mock(side_effect=AssertionError("persona selector must be opt-in"))
     monkeypatch.setattr(persona_examples, "select", selector)
-    text = d._style_context("Расскажи шутку", {}, "moderate", "CURRENT_SNAPSHOT={}\n")
+    text = d._style("Расскажи шутку", {}, "moderate", "CURRENT_SNAPSHOT={}\n")
     assert "player_example" in text
     selector.assert_not_called()
 
 
 def test_persona_card_uses_own_selector(tmp_path, monkeypatch):
-    ident = Identity("synthetic-world", "synthetic-npc")
-    homes = character_launcher.CandidateHomes(tmp_path)
-    homes.initialize(ident)
-    d = PersistentDialogue(homes, ident, Mock(), Mock())
+    monkeypatch.setenv("MARTIN_PERSONA_PROFILE", "persona")
+    d, _ = _dialogue(tmp_path, "persona")
     selector = Mock(return_value=[])
     monkeypatch.setattr(persona_examples, "select", selector)
-    d._style_context("Расскажи шутку", {}, "moderate", "CURRENT_SNAPSHOT={}\n")
+    d._style("Расскажи шутку", {}, "moderate", "CURRENT_SNAPSHOT={}\n")
     selector.assert_called_once()
 
 

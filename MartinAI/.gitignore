@@ -18,6 +18,9 @@ chasm-test-*.txt
 # A7 permanent private profiles and launcher settings
 .chasm-memory-a7/
 
+# Active state root (settings, per-card history, engine logs)
+.martin-state/
+
 # Shared approved Silero runtime/model assets (no user memory)
 .silero/
 

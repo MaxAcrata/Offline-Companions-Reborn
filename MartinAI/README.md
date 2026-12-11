@@ -5,6 +5,52 @@
 Для запуска нужна только стандартная библиотека; LLM/STT/TTS не подключены.
 Канон: `../MartinBridge/STAGE_A_HTTP_JSON_SPEC.md` v1.1 и фактический Stage A.
 
+## Запуск диалога и архитектура
+
+Поддерживаемые точки входа (все запускают GUI, а не отдельный рантайм):
+
+- `Start-A14-Persona.bat` — основной запуск MartinAI (карточка Persona v1).
+  Интерпретатор берётся из `MARTIN_PYTHONW`, если переменная задана.
+- `Start-A13.bat`, `Start-A12-Unified.bat` — тот же GUI для прежних профилей.
+- `Start-A14-Magnitude.bat` — запуск установленной службы и выбор Magnitude в GUI.
+  Если установлено несколько моделей, задай `MARTIN_MAGNITUDE_MODEL` с точным ID из
+  `GET http://127.0.0.1:10100/inference/v1/models`. [Magnitude](https://github.com/magnitudedev/magnitude/issues/190)
+
+Для запуска GUI с уже установленными зависимостями LoRA выполни в PowerShell
+из корня целевого проекта.
+
+```powershell
+$env:MARTIN_PYTHONW = (Resolve-Path '.venv-lora/Scripts/pythonw.exe').Path
+.\Start-A14-Persona.bat
+```
+
+В настройках движка выбери `Qwen3.5-4B + Martin LoRA`.
+
+Диалог идёт напрямую: GUI запускает дочерний процесс `python -m martin_ai.dialogue_memory`,
+тот вызывает `martin_ai.launcher`, затем `martin_ai.session` и `martin_ai.dialogue`, и
+говорит с движком через `martin_ai.runtime` и `martin_ai.chat_engine` (один
+`POST /v1/chat/completions`, без повторов). Chasm в рабочем пути не участвует: его
+процессы, порты, пакеты и хранилище не используются.
+
+| Модуль | Ответственность |
+| --- | --- |
+| `runtime.py` | выбор движка: локальный `llama-server` (pinned `runtime-assets.json`), OpenAI, Magnitude, `Qwen3.5-4B + Martin LoRA` |
+| `chat_engine.py` | один непоточный запрос к OpenAI-совместимому маршруту. LoRA вызывает модель внутри дочернего процесса |
+| `dialogue.py` | ход диалога, маршрутизация, проверки личности до и после генерации |
+| `prompt.py`, `persona_card.py` | карточка `persona/` и сборка системного промпта |
+| `dialogue_store.py` | история диалога JSONL, отдельно на карточку |
+| `bridge_snapshot.py` | проверенный снимок Bridge (`CURRENT_SNAPSHOT`) |
+| `state_store.py` | `.martin-state/`, атомарные JSON, блокировки, одноразовый импорт старых настроек |
+| `session.py`, `launcher.py` | цикл сессии и запуск |
+
+Состояние хранится в `.martin-state/`: настройки в корне, история — в
+`.martin-state/<world+companion>/history/<карточка>/dialogue.jsonl`. Прежние настройки из
+`.chasm-memory-a7/` копируются один раз при первом запуске (только чтение, с маркером
+`migration-a7-v1.json`); сами старые каталоги не изменяются и не удаляются.
+
+Модули `chasm_*` и `character_launcher.py` оставлены как архив прежней архитектуры и в
+рабочем пути не используются.
+
 ## Запуск Windows / PowerShell
 
 MartinBridge должен быть отдельно запущен с включённым HTTP и настроенным

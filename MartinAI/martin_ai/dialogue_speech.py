@@ -14,10 +14,10 @@ import threading
 import time
 from pathlib import Path
 
-from .chasm_facts import reject_known_secrets
-from .chasm_memory_policy import HomeError, bound, read_json
-from .chasm_memory_store import atomic_json
 from .persona_speech import spoken_for_display
+from .secrets import reject_known_secrets
+from .state_policy import HomeError, bound, read_json
+from .state_store import atomic_json
 from .ui_state import ERRORS as SAFE_ERROR_CODES
 
 VOICE = "ru_RU-irina-medium"
@@ -94,7 +94,7 @@ def load_module(name, path):
 
 
 def build_backend(project, combat, settings):
-    from .character_launcher import verify_combat
+    from .launcher import verify_combat
 
     verify_combat(project, combat)
     from . import speech_engine
@@ -358,7 +358,7 @@ class DialogueSpeech:
 
 
 def for_dialogue(project: Path, combat: Path, dialogue, *, events=None):
-    from .character_launcher import state_root
+    from .launcher import state_root
 
     path = state_root(project) / "speech-settings.json"
     settings = speech_settings(path)

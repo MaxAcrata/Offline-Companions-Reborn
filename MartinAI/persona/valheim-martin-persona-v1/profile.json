@@ -1,0 +1,8 @@
+{
+  "id": "valheim-martin-persona-v1",
+  "name": "Valheim Martin — persona v1 candidate",
+  "description": "Candidate persona card. Isolated test home. No actions, voice or save-sync.",
+  "bundleVersion": 1,
+  "game": "valheim",
+  "characters": [{"name": "Martin"}]
+}

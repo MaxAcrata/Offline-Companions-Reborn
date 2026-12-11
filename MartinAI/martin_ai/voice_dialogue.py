@@ -11,8 +11,8 @@ import sys
 import threading
 from pathlib import Path
 
-from .chasm_facts import reject_known_secrets
-from .chasm_memory_policy import HomeError
+from .secrets import reject_known_secrets
+from .state_policy import HomeError
 from .turn_timing import valid_stage_metrics
 from .ui_state import valid_choice
 
@@ -38,6 +38,43 @@ GAME_CONTEXT_KEYS = {
 }
 
 
+def valid_speech_outcome(value) -> bool:
+    """Terminal outcome of one speak() call, as sent by RemoteSpeech."""
+    if not isinstance(value, dict) or not set(value) <= {
+        "correlation",
+        "result",
+        "delivered",
+    }:
+        return False
+    if value.get("result") not in {
+        "disabled",
+        "stale_session",
+        "revalidated",
+        "skipped",
+        "rejected",
+    }:
+        return False
+    correlation = value.get("correlation")
+    if correlation is not None and (
+        not isinstance(correlation, str) or not 1 <= len(correlation) <= 128
+    ):
+        return False
+    if "delivered" not in value:
+        return True
+    delivered = value["delivered"]
+    return (
+        isinstance(delivered, list)
+        and len(delivered) <= 64
+        and all(
+            isinstance(item, dict)
+            and set(item) == {"id", "stars"}
+            and isinstance(item["id"], str)
+            and (item["stars"] is None or type(item["stars"]) is int)
+            for item in delivered
+        )
+    )
+
+
 def accept_memory_event(event) -> bool:
     """Whitelist one JSON line from the memory child process."""
     if not isinstance(event, dict):
@@ -54,8 +91,13 @@ def accept_memory_event(event) -> bool:
         "answer",
         "notice",
         "error",
+        "engine_start_error",
     }:
         return isinstance(value, str)
+    if kind == "engine_ready":
+        from .engine_settings import MODES
+
+        return isinstance(value, str) and value in MODES
     if kind == "turn_stage_metrics":
         return valid_stage_metrics(value)
     if kind == "turn_metrics":
@@ -76,6 +118,10 @@ def accept_memory_event(event) -> bool:
         )
     if kind in {"speech_request", "speech_binding"}:
         return isinstance(value, dict)
+    if kind == "speech_outcome":
+        # Without this kind the child's ack/nack never reached the panel, so a
+        # game-event reaction could stay unresolved forever.
+        return valid_speech_outcome(value)
     if kind == "choice":
         return valid_choice(value)
     if kind == "game_context":
@@ -83,7 +129,7 @@ def accept_memory_event(event) -> bool:
     return False
 
 
-def child_environment():
+def child_environment(*, lora_profile=False):
     # STT needs no token, API key, cloud endpoint or inherited Python overrides.
     names = {
         "systemroot",
@@ -92,6 +138,12 @@ def child_environment():
         "temp",
         "tmp",
         "userprofile",
+        # torch resolves a user-scoped cache directory (getpass.getuser) before
+        # the LoRA profile can import transformers; without a user name that
+        # lookup falls back to the missing POSIX "pwd" module and the engine
+        # reports lora_runtime_missing.
+        "username",
+        "userdomain",
         "localappdata",
         "appdata",
         "homedrive",
@@ -101,6 +153,10 @@ def child_environment():
         "number_of_processors",
         "processor_architecture",
     }
+    if lora_profile:
+        names.update({"martin_lora_base_dir", "martin_lora_adapter_dir"})
+        # The memory child is also the only one that can use Magnitude.
+        names.add("martin_magnitude_model")
     env = {k: v for k, v in os.environ.items() if k.lower() in names}
     env.update(
         PYTHONPATH=str(PROJECT),
@@ -311,7 +367,10 @@ class LocalProcess:
             process = subprocess.Popen(
                 args,
                 cwd=PROJECT,
-                env=dict(child_environment(), **self.environment),
+                env=dict(
+                    child_environment(lora_profile=self.kind == "memory"),
+                    **self.environment,
+                ),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

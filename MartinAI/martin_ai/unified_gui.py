@@ -19,8 +19,9 @@ from . import (
     speech_engine,
     speech_styles,
 )
-from .character_launcher import bridge_credentials
-from .chasm_memory_policy import HomeError, read_json
+from .launcher import bridge_credentials, state_root
+from .state_policy import HomeError, read_json
+from .state_store import STATE_NAME
 from .unified_process import UnifiedProcess
 from .voice_dialogue import LocalProcess
 
@@ -50,6 +51,9 @@ class Panel(dialogue_gui.Panel):
     )
 
     def __init__(self, root):
+        # The card/humour/voice preferences are read before the base panel runs,
+        # so the state root (and its one-time legacy import) must exist first.
+        state_root(dialogue_gui.PROJECT)
         self.persona_mode = persona_profile.load(dialogue_gui.PROJECT)["mode"]
         self.humor_mode = character_humor.load(dialogue_gui.PROJECT)["mode"]
         self.tts_profile = speech_engine.load(dialogue_gui.PROJECT).get(
@@ -330,7 +334,7 @@ class Panel(dialogue_gui.Panel):
             f"{d['name']} · {d['hostapi']}" for d in devices
         ]
         try:
-            legacy_path = dialogue_gui.PROJECT / ".chasm-memory-a7/speech-settings.json"
+            legacy_path = dialogue_gui.PROJECT / STATE_NAME / "speech-settings.json"
             legacy = (
                 read_json(legacy_path).get("output_device")
                 if legacy_path.exists()

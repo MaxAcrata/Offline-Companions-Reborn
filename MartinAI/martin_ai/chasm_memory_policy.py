@@ -1,4 +1,9 @@
-"""Stage A storage policy. No transport or game execution."""
+"""Stage A storage policy. No transport or game execution.
+
+Archived with the retired Chasm runtime. It keeps working on its own data, but
+the error type is shared with the active path: one ``HomeError`` class for the
+whole application, so a caller can never catch a look-alike.
+"""
 
 from __future__ import annotations
 
@@ -7,9 +12,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-
-class HomeError(Exception):
-    """Public diagnostics contain codes only, never JSON bodies or secrets."""
+from .state_policy import HomeError  # noqa: F401 - re-exported for archive callers
 
 
 @dataclass(frozen=True)

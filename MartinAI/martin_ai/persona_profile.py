@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
-from .chasm_memory_policy import HomeError, read_json
-from .chasm_memory_store import atomic_json
+from .state_policy import HomeError, read_json
+from .state_store import STATE_NAME, atomic_json
 
 MODES = {"persona": "Persona v1 · характер Martin", "legacy": "A14 · прежняя карточка"}
 ENVIRONMENT_KEY = "MARTIN_PERSONA_PROFILE"
 
 
 def path_for(project: Path) -> Path:
-    return project / ".chasm-memory-a7/persona-profile-settings.json"
+    return project / STATE_NAME / "persona-profile-settings.json"
 
 
 def load(project: Path) -> dict:
@@ -42,16 +41,5 @@ def save(project: Path, mode: str) -> None:
     if mode not in MODES:
         raise HomeError("invalid_persona_profile_settings")
     path = path_for(project)
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(path, {"schema_version": 1, "mode": mode})
-
-
-def memory_arguments(project: Path, environment=None) -> list[str]:
-    env = os.environ if environment is None else environment
-    # An explicitly frozen child mode wins over a later GUI preference change.
-    mode = env.get(ENVIRONMENT_KEY)
-    if mode is None:
-        mode = load(project)["mode"]
-    if mode not in MODES:
-        raise HomeError("invalid_persona_profile_settings")
-    return ["--memory-only", *(["--candidate"] if mode == "persona" else [])]

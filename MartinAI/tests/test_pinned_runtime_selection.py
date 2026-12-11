@@ -71,11 +71,11 @@ def test_bootstrap_rejects_relative_or_missing_runtime(tmp_path, monkeypatch, mi
 
 
 def test_runtime_preference_read_has_no_side_effects(tmp_path):
-    from martin_ai.character_launcher import COMBAT_ROOT, selected_voice_project
+    from martin_ai.launcher import COMBAT_ROOT, selected_voice_project
 
     assert selected_voice_project(tmp_path) == COMBAT_ROOT
     assert list(tmp_path.iterdir()) == []
-    state = tmp_path / ".chasm-memory-a7"
+    state = tmp_path / ".martin-state"
     state.mkdir()
     path = state / "launcher-settings.json"
     raw = json.dumps({"voice_project": str(tmp_path / "runtime")}).encode()
@@ -87,11 +87,11 @@ def test_runtime_preference_read_has_no_side_effects(tmp_path):
 
 @pytest.mark.parametrize("probe_module", ["outputs", "inputs"])
 def test_device_probes_verify_configured_runtime(tmp_path, monkeypatch, probe_module):
-    from martin_ai import a13_preflight, audio_devices, character_launcher
+    from martin_ai import a13_preflight, audio_devices, launcher
 
     module = audio_devices if probe_module == "outputs" else a13_preflight
     runtime = tmp_path / "reviewed-runtime"
-    state = tmp_path / ".chasm-memory-a7"
+    state = tmp_path / ".martin-state"
     state.mkdir()
     (state / "launcher-settings.json").write_text(
         json.dumps({"voice_project": str(runtime)}), encoding="utf-8"
@@ -99,7 +99,7 @@ def test_device_probes_verify_configured_runtime(tmp_path, monkeypatch, probe_mo
     monkeypatch.setattr(module, "PROJECT", tmp_path)
     verify = Mock()
     if probe_module == "outputs":
-        monkeypatch.setattr(character_launcher, "verify_combat", verify)
+        monkeypatch.setattr(launcher, "verify_combat", verify)
     else:
         monkeypatch.setattr(module, "verify_combat", verify)
     monkeypatch.setattr(module.subprocess, "run", Mock(return_value=Mock(stdout="[]")))

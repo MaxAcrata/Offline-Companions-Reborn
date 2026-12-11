@@ -18,9 +18,9 @@ import uuid
 import wave
 from pathlib import Path
 
-from .character_launcher import bridge_credentials, verify_combat
 from .client import BridgeClient
 from .latency_stats import summarize_stages
+from .launcher import bridge_credentials, verify_combat
 
 PROJECT = Path(__file__).resolve().parents[1]
 TEXT = "Проверка задержки. Я готов продолжать разговор."
@@ -116,7 +116,7 @@ def tts_baseline(runtime, asset_project, mode, count, samples, prewarm=False):
         from martin_voice.tts.piper_synth import PiperSynthesizer
 
         lock = json.loads(
-            (PROJECT / "chasm/A12_ASSETS_LOCK.json").read_text(encoding="utf-8")
+            (PROJECT / "voice-assets-lock.json").read_text(encoding="utf-8")
         )
         for relative, expected in lock.items():
             if (

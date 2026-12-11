@@ -12,13 +12,9 @@ import json
 import re
 from pathlib import Path
 
-_LIB_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "chasm"
-    / "profiles"
-    / "valheim-martin-persona-v1"
-    / "examples.json"
-)
+from .persona_card import examples_path
+
+_LIB_PATH = examples_path(Path(__file__).resolve().parents[1])
 
 # Maximum TOTAL examples in the prompt (mes_example + dynamically selected).
 MAX_TOTAL = 2

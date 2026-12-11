@@ -5,8 +5,8 @@ import subprocess  # nosec B404
 
 from martin_live.audio_identity import same_identity, valid_identity
 
-from .chasm_memory_policy import HomeError, read_json
-from .chasm_memory_store import atomic_json
+from .state_policy import HomeError, read_json
+from .state_store import STATE_NAME, atomic_json
 from .voice_dialogue import PROJECT, child_environment, runtime_python
 
 
@@ -33,7 +33,7 @@ def resolve(saved, devices):
 
 
 def path_for(project):
-    return project / ".chasm-memory-a7/audio-output-settings.json"
+    return project / STATE_NAME / "audio-output-settings.json"
 
 
 def load(project, legacy_device=None):
@@ -58,11 +58,13 @@ def load(project, legacy_device=None):
 def save(project, selected):
     if selected is not None and not valid_identity(selected):
         raise HomeError("invalid_output_selection")
-    atomic_json(path_for(project), {"schema_version": 1, "output": selected})
+    path = path_for(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json(path, {"schema_version": 1, "output": selected})
 
 
 def probe_outputs():
-    from .character_launcher import selected_voice_project, verify_combat
+    from .launcher import selected_voice_project, verify_combat
 
     verify_combat(PROJECT, selected_voice_project(PROJECT))
     result = subprocess.run(  # nosec B603

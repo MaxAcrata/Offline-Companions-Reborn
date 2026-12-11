@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from martin_integration.catalog import normalize
 
-from .chasm_text import MODES
+from .bridge_snapshot import MODES
 
 QUESTIONS = {
     "health": (
@@ -339,6 +339,29 @@ def _player_health_answer(facts):
     if type(pct) is int and 0 <= pct <= 100:
         text += f" ({pct}%)"
     return text + ". Это твоё здоровье из снимка, а не моё."
+
+
+def creature_visibility(facts, species_id):
+    """Report what current perception confirms about one referenced species."""
+    from martin_live import perception
+
+    if species_id is None:
+        return "О каком существе ты спрашиваешь?"
+    status = facts.get("perception_status")
+    if status not in {"available", "partial"}:
+        return "Сейчас нет свежих данных обзора. Не могу подтвердить, что он рядом."
+    enemies = facts.get("perception_enemies")
+    groups = perception.enemy_groups(enemies)
+    for group in groups:
+        if group["species_id"] == species_id:
+            line = perception.group_warning_text(
+                group["species_code"], group["count"], lower_bound=status == "partial"
+            )
+            if line is not None:
+                return line
+    if status == "partial" or perception.unclassified_count(enemies):
+        return "Не могу подтвердить, что он рядом. Данных обзора пока недостаточно."
+    return "Сейчас я его не вижу. Где он, не знаю."
 
 
 def render(intent, facts):

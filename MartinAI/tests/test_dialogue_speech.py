@@ -228,9 +228,9 @@ def test_speech_controls_persist_without_changing_dialogue_files(tmp_path):
 
 
 def test_model_mismatch_refused_before_import_or_execution(tmp_path, monkeypatch):
-    from martin_ai import character_launcher
+    from martin_ai import launcher
 
-    monkeypatch.setattr(character_launcher, "verify_combat", Mock())
+    monkeypatch.setattr(launcher, "verify_combat", Mock())
     load = Mock()
     monkeypatch.setattr(speech, "load_module", load)
     with pytest.raises(HomeError, match="speech_model_missing_or_changed"):
@@ -241,9 +241,9 @@ def test_model_mismatch_refused_before_import_or_execution(tmp_path, monkeypatch
 def test_dialogue_guard_checks_binding_and_epoch_without_game_posts(
     tmp_path, monkeypatch
 ):
-    from martin_ai import character_launcher
+    from martin_ai import launcher
 
-    monkeypatch.setattr(character_launcher, "state_root", lambda _: tmp_path)
+    monkeypatch.setattr(launcher, "state_root", lambda _: tmp_path)
     voice = tmp_path / "MartinVoice"
     voice.mkdir()
     atomic_json(voice / "config.json", {"ptt_key": "ctrl_l"})
@@ -355,10 +355,10 @@ def test_speech_failure_is_a_safe_typed_event_without_retry():
 
 
 def test_gui_voice_is_prepared_before_accepting_first_question(tmp_path, monkeypatch):
-    from martin_ai import character_launcher
+    from martin_ai import launcher
     from martin_ai.chasm_memory_store import atomic_json
 
-    monkeypatch.setattr(character_launcher, "state_root", lambda _: tmp_path)
+    monkeypatch.setattr(launcher, "state_root", lambda _: tmp_path)
     (tmp_path / "MartinVoice").mkdir()
     atomic_json(tmp_path / "MartinVoice/config.json", {"ptt_key": "ctrl_l"})
     monkeypatch.setattr(speech, "key_reader", lambda _: lambda: False)

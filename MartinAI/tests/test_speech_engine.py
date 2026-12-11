@@ -164,9 +164,9 @@ def test_gui_tts_selection_saves_and_reconnects_without_starting_stt(
 
 
 def test_silero_backend_does_not_require_piper_model_files(project, monkeypatch):
-    from martin_ai import character_launcher
+    from martin_ai import launcher
 
-    monkeypatch.setattr(character_launcher, "verify_combat", Mock())
+    monkeypatch.setattr(launcher, "verify_combat", Mock())
     monkeypatch.setattr(speech_engine, "load", lambda _: {"mode": "silero"})
     synth = Mock()
     monkeypatch.setattr(speech_engine, "SileroSynthesizer", Mock(return_value=synth))
@@ -239,9 +239,9 @@ def test_unknown_speaker_refused_before_child_launch(project, speaker):
 
 
 def test_female_selection_builds_xenia_backend(project, monkeypatch):
-    from martin_ai import character_launcher
+    from martin_ai import launcher
 
-    monkeypatch.setattr(character_launcher, "verify_combat", Mock())
+    monkeypatch.setattr(launcher, "verify_combat", Mock())
     monkeypatch.setattr(speech_engine, "load", lambda _: {"mode": "silero_xenia"})
     constructor = Mock(return_value=Mock())
     monkeypatch.setattr(speech_engine, "SileroSynthesizer", constructor)
