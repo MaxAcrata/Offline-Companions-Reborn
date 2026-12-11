@@ -1,4 +1,4 @@
-# publish-bridge.ps1 — single publish path for the MartinBridge contract/build.
+﻿# publish-bridge.ps1 -- single publish path for the MartinBridge contract/build.
 # CTX02 is the only editable MartinBridge source tree. This script:
 #   1) builds MartinBridge + Companions (Release)
 #   2) syncs MartinBridge sources + CompanionOrders + contract into Martin Unified
@@ -113,7 +113,7 @@ if ($Deploy) {
     Write-Host "`n--- deploy DLLs ---"
     $valheim = Get-Process -Name valheim -ErrorAction SilentlyContinue
     if ($valheim) {
-        Write-Host "WARN  valheim.exe is running (PID $($valheim.Id)) — skip profile deploy to avoid user-mapped section" -ForegroundColor Yellow
+        Write-Host "WARN  valheim.exe is running (PID $($valheim.Id)) -- skip profile deploy to avoid user-mapped section" -ForegroundColor Yellow
     } else {
         foreach ($dest in @(
             (Join-Path $ProfilePlugins 'MartinBridge\MartinBridge.dll'),

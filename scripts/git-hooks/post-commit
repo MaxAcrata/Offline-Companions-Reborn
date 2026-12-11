@@ -1,5 +1,5 @@
 #!/bin/sh
-# post-commit — MARTIN-BRIDGE-CONTEXT-02 only.
+# post-commit -- MARTIN-BRIDGE-CONTEXT-02 only.
 # After every commit: sync sources + bridge-contract into Martin Unified and
 # Martin-Bridge-Mock (no C# build by default; set PUBLISH_BRIDGE_BUILD=1 to build).
 #

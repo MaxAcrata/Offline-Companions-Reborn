@@ -1,4 +1,4 @@
-# check-bridge-contract.ps1 — verify the 14-command contract against code/docs.
+﻿# check-bridge-contract.ps1 -- verify the 14-command contract against code/docs.
 # Usage:
 #   .\scripts\check-bridge-contract.ps1                          # CTX02 (default)
 #   .\scripts\check-bridge-contract.ps1 -RepoRoot 'D:\Projects\Martin Unified'

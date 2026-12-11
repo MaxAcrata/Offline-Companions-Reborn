@@ -1,4 +1,4 @@
-# install-git-hooks.ps1 — copy scripts/git-hooks/* into the shared git hooks dir.
+﻿# install-git-hooks.ps1 -- copy scripts/git-hooks/* into the shared git hooks dir.
 # This repository uses worktrees: hooks belong in the common .git/hooks
 # (not the per-worktree gitdir). The post-commit hook self-filters to
 # MARTIN-BRIDGE-CONTEXT-02 so other worktrees' commits do not sync.
