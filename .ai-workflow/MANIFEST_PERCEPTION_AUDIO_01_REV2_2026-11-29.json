@@ -1,0 +1,135 @@
+{
+  "task": "MARTIN-PERCEPTION-AUDIO-01 — REV2 snapshot (audit F1–F3 remediation)",
+  "generated_at_utc": "2026-11-29T19:10:00+00:00",
+  "revision": 2,
+  "responds_to": "AUDIT_CODEX_PERCEPTION_AUDIO_01_2026-11-29.md (review cycle 1, NOT READY)",
+  "note": "SHA-256 of raw bytes of the ACTUAL working-tree content (dirty tree; HEAD alone does not identify the implementation). REV1 manifest/report/handoff are preserved unchanged as historical snapshots (hashes independently verified by the audit). This manifest does NOT authorize deployment; the implementer has not self-approved.",
+  "identity": {
+    "worktree": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01",
+    "python_root": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01\\MartinAI",
+    "branch": "codex/martin-perception-audio-01",
+    "head": "6afad4108b1e191520558cf19b99f4926739dd7b"
+  },
+  "rev2_edits": [
+    {
+      "path": "MartinAI/martin_live/event_reactions.py",
+      "bytes": 40380,
+      "sha256": "5c303212358bebbe81ed2ef744ad15a13dc83c41876dd92f6b6da4cd6ff02d85",
+      "role": "F1 delivery lifecycle (observed/in_flight/delivered/exhausted, ack/nack/release/discard, in-flight timeout); F2 complete-scan-only loss evidence and >= threshold; identity-scoped pacing key; ack-only cooldown commit"
+    },
+    {
+      "path": "MartinAI/martin_live/voice_worker.py",
+      "bytes": 32157,
+      "sha256": "8256cca47302b3a47553411b597ac9024fe860b0952aad68f288307522b4fa99",
+      "role": "game_event_ack/game_event_nack control frames; capture_generation into observe; discard_in_flight on epoch changes"
+    },
+    {
+      "path": "MartinAI/martin_ai/unified_gui.py",
+      "bytes": 51309,
+      "sha256": "6b04dc335ccc13d7b5b870c332f299a99129ef65c6a51706662e422fac53784e",
+      "role": "resolve_game_event ack/nack on every terminal path (forward rejection, failed send, canceled answer, child error, speak dispatch, speech outcomes)"
+    },
+    {
+      "path": "MartinAI/martin_ai/remote_speech.py",
+      "bytes": 5986,
+      "sha256": "4f34eaec208e475f884d10c3d76bd76124a13bbb80ce89c9837de07bf5e0cbd5",
+      "role": "explicit speech_outcome on every terminal speak() path (F1 boundary feedback)"
+    },
+    {
+      "path": "MartinAI/martin_live/perception.py",
+      "bytes": 14234,
+      "sha256": "33424a7941b1b431a3263470683644971ed14dea046aa52b715903e707f01bf5",
+      "role": "F3 health-specific validator (MAX_HEALTH 1e6; distance ceiling no longer applied to HP)"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_perception_audio_01_regressions.py",
+      "bytes": 18665,
+      "sha256": "32ee866b2a305268e34a5317e400c0b63cafffb1a79b4827cc9b106b16be9af3",
+      "role": "21 mandated F1/F2/F3 regressions (PTT/memory fences, GUI turn-pending, failed send, child/speech rejection, cancellation, timeout, multiple instances, exactly-once ack, partial omissions, HP)"
+    },
+    {
+      "path": "MartinAI/tests/test_perception_stage_b_delivery.py",
+      "bytes": 21742,
+      "sha256": "55fdfe4ea0b4f60de76e09ce02676e29a1c6bfffdcf5fd61a834261e5ba84e79",
+      "role": "updated to ack-commit pacing semantics and speech_outcome contract; escalation acks"
+    },
+    {
+      "path": "MartinAI/tests/test_unified_a12.py",
+      "bytes": 11200,
+      "sha256": "034b389d9b3250886fd7f88105e326deea8fa374fbfe42e72855d65eb372b787",
+      "role": "speech proxy outcomes (disabled/stale_session) replace silence assertions"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_reremediation_creature_identification.py",
+      "bytes": 25671,
+      "sha256": "229cf1f15dcad29f9c4d8f7e18de682f24c2d2293df52521e662c007f5b4fd66",
+      "role": "speech-boundary kill now reports speech_outcome('revalidated') instead of silence"
+    }
+  ],
+  "reports_rev2": [
+    {
+      "path": ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_REV2_2026-11-29.md",
+      "bytes": 12189,
+      "sha256": "e6a6ec5b513932233b386f1794d2f03a7a15c9cbfb7a60d68288d97db7b3bd7e"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_PERCEPTION_AUDIO_01_REV2_2026-11-29.md",
+      "bytes": 5752,
+      "sha256": "593f622f93ce0c102bc5d31eea65aa792559e0cfc36cd3229c21040dc6d26ecd"
+    }
+  ],
+  "preserved_historical": {
+    "note": "Byte-identical to the hashes the audit verified; do not overwrite.",
+    "files": [
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      ".ai-workflow/HANDOFF_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_01_FINAL_2026-11-29.json",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_DONORS_2026-11-29.json",
+      ".ai-workflow/frozen-donors/A15-PERCEPTION/"
+    ]
+  },
+  "carried_from_rev1_unchanged": {
+    "note": "These files were not modified in REV2; REV1 hashes still identify them (see MANIFEST_PERCEPTION_AUDIO_01_FINAL_2026-11-29.json).",
+    "files": [
+      "MartinAI/martin_live/perception.py (REV1 hash superseded only by the F3 fix listed above)",
+      "MartinAI/martin_ai/chasm_text.py",
+      "MartinAI/martin_ai/chasm_dialogue.py",
+      "MartinAI/martin_ai/chasm_memory_a4.py",
+      "A15-PERCEPTION/MartinBridge/Http/PerceptionValues.cs",
+      "A15-PERCEPTION/MartinBridge/PerceptionProbe.cs",
+      "A15-PERCEPTION/MartinBridge.Tests/TransportTests.cs"
+    ]
+  },
+  "built_artifact": {
+    "path": "A15-PERCEPTION/MartinBridge/bin/Release/net472/MartinBridge.dll",
+    "bytes": 79872,
+    "sha256": "8783607fac4000f67bb303ff34f7ceb92ba7c21ffced414a54780fd4c4b87d5d",
+    "deployed": false,
+    "note": "Unchanged in REV2. A staged DLL hash is artifact identity, NOT proof of the running Bridge; record the loaded DLL hash and /v1/health capability before any live test (REV2 report §6)."
+  },
+  "verification": {
+    "pytest": "2082 passed, 0 failed (exit 0) — 2061 prior + 21 audit regressions",
+    "ruff_check": "clean (exit 0)",
+    "ruff_format": "135 files formatted (exit 0)",
+    "bandit": "no findings (exit 0)",
+    "martinbridge_tests": "514 passed (exit 0, unchanged)",
+    "martinbridge_plugin_build": "clean (exit 0, staged hash unchanged)",
+    "environment_notes": [
+      "dotnet restore broken machine-wide (NuGet 6.11 XPlatMachineWideSetting path1 NRE); builds use --no-restore",
+      "one full-suite run hit _tkinter.TclError in test_gui_clipboard setup; passes standalone and did not reproduce — environmental, not product"
+    ]
+  },
+  "rollback": {
+    "python": "All work uncommitted on codex/martin-perception-audio-01 on top of 6afad41. Restore only the files listed in rev2_edits (and REV1 files listed in MANIFEST_PERCEPTION_AUDIO_01_FINAL_2026-11-29.json if needed) after copying anything required; NEVER git reset --hard / git clean -fdx — the dirty tree carries this task's and prior workstreams' state.",
+    "bridge": "Unchanged in REV2; REV1 restore path (.ai-workflow/frozen-donors/A15-PERCEPTION/) still applies.",
+    "game_profiles": "Untouched. Launcher hardcodes the Bridge config under profile New (dialogue_gui.py:97, character_launcher.py:360) — isolated-test verification procedure in REV2 report §6 must run before any live check."
+  },
+  "open_gates": [
+    "User audible acceptance of Stage A (blocking; root cause remains a supported lifecycle hypothesis)",
+    "Independent review of REV2 (F1–F3 remediation)",
+    "Isolated-profile verification (effective config/endpoint, loaded DLL hash, running capability, session identity) before any perception test",
+    "Separate deployment decision for the staged DLL",
+    "Live perception/stars acceptance",
+    "Prior T2 relative-health-reference finding remains OPEN"
+  ]
+}

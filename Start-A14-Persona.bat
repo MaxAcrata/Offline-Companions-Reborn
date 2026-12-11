@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "MARTIN_PYTHONW=D:\Projects\Offline-Companions-Reborn\MartinVoice\.venv\Scripts\pythonw.exe"
+if not defined MARTIN_PYTHONW set "MARTIN_PYTHONW=D:\Projects\Offline-Companions-Reborn\MartinVoice\.venv\Scripts\pythonw.exe"
 if not exist "%MARTIN_PYTHONW%" (
   echo Verified Python GUI environment not found.
   pause

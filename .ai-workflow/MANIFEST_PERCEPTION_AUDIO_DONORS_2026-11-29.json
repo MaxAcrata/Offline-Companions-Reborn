@@ -1,0 +1,126 @@
+{
+  "task": "MARTIN-PERCEPTION-AUDIO-01 Stage B — donor freeze (B1)",
+  "generated_at_utc": "2026-11-29T11:46:35.398558+00:00",
+  "note": "SHA-256 of raw bytes of the ACTUAL current donor content (donor worktrees are dirty; HEAD alone does not identify them). Read-only freeze; no donor modified. These are inspection/transfer sources, NOT a whole-merge plan: selected behavior is re-implemented in the current Creature Identification architecture (single event owner, existing speech correlation), per AUDIT_PLAN_PERCEPTION_THREAT_INTEGRATION_2026-11-29 §7.",
+  "donors": {
+    "A15-PERCEPTION (C# bridge perception contract)": {
+      "root": "D:\\Projects\\Offline-Companions-Reborn\\A15-PERCEPTION",
+      "branch": "codex/a15-perception-backend",
+      "head": "52ee388176622ee564c5b5f846286e08005a897c",
+      "files": [
+        {
+          "path": "MartinBridge/PerceptionProbe.cs",
+          "bytes": 6269,
+          "sha256": "af07b0cac7e1c089fa0b902092d925220179ba10418b27ee95e9d4e1e1e323f0"
+        },
+        {
+          "path": "MartinBridge/Http/PerceptionValues.cs",
+          "bytes": 7031,
+          "sha256": "db2275a8c8e3e07809cf5bfa37de37c464fa860d31ab07793b61c0d66219cc07"
+        },
+        {
+          "path": "MartinBridge/Http/JsonCodec.cs",
+          "bytes": 6546,
+          "sha256": "68441c493b6cf91594d3aba00726a8cf729f7452a055793b0025959944a8b15f"
+        },
+        {
+          "path": "MartinBridge/Http/ApiDtos.cs",
+          "bytes": 2624,
+          "sha256": "753523c6a78a7294b6c11a7ac6f6004f3f2caf7bc240f167a00888cc872a8534"
+        },
+        {
+          "path": "MartinBridge/Http/HttpCommandStore.cs",
+          "bytes": 11626,
+          "sha256": "d9f00b2a79b9510b5399a544dcb475cd5116cc37a112a981c609e45feee14d32"
+        },
+        {
+          "path": "MartinBridge/Http/ApiRouter.cs",
+          "bytes": 2947,
+          "sha256": "5e69c72a7464310371669d4006beaa7aed6592c020169fcee090cd2fe42151ec"
+        },
+        {
+          "path": "MartinBridge/Http/HttpTransport.cs",
+          "bytes": 9145,
+          "sha256": "cb6a390ae44578db27372118af7c2ade3d5c0fbf83223070257460d932825797"
+        },
+        {
+          "path": "MartinBridge/Http/TelemetryValues.cs",
+          "bytes": 975,
+          "sha256": "26eaadd63925bbb1d7d1d399f54defd14c00bd929c6e0ee0eb7ee8dc9a8d3dd2"
+        },
+        {
+          "path": "MartinBridge/MartinBridgePlugin.Http.cs",
+          "bytes": 11494,
+          "sha256": "b1f562539ca5a80f783dac3bf337b1a0b3674b478753daf736ce4d811a0bf288"
+        },
+        {
+          "path": "MartinBridge/StateProbe.cs",
+          "bytes": 8798,
+          "sha256": "0092ef933e17f05d3edfc1980befbec7a456fdae2aed1a97f19917f1f189f9a7"
+        },
+        {
+          "path": "MartinBridge.Tests/TransportTests.cs",
+          "bytes": 62809,
+          "sha256": "e3f767c533d86d3e7395be0f59d86d12db72c5ccb7c04616b7149f2df20c3f0c"
+        }
+      ]
+    },
+    "Ai-character-A15-danger (Python validation/announcement donors)": {
+      "root": "D:\\Projects\\Ai-character-A15-danger",
+      "branch": "codex/a15-danger-context",
+      "head": "2e01acbe728284dd9e2d2fd75655d5be293e0053",
+      "files": [
+        {
+          "path": "MartinAI/martin_ai/game_context.py",
+          "bytes": 12639,
+          "sha256": "fce684ec08be27149dc7e347638b9a824e64858283b907bc7f9ae2cb2f38bd50"
+        },
+        {
+          "path": "MartinAI/martin_ai/danger_auto.py",
+          "bytes": 11471,
+          "sha256": "fb321134e0d73a483d9872dede3fbc0851814f2e88d08a083139527d38b47ca3"
+        },
+        {
+          "path": "MartinAI/martin_ai/meadows_report.py",
+          "bytes": 7154,
+          "sha256": "e04274b79c319a7a5016cd1462cda12c7486011bb9d58792ff4ab5f61f73aed9"
+        },
+        {
+          "path": "MartinAI/martin_ai/perception_geometry.py",
+          "bytes": 2327,
+          "sha256": "80efd31fa62cefd43bb84af29b1974be9fdd163093ab714e37e6f6b7f19fd6e3"
+        },
+        {
+          "path": "MartinAI/martin_ai/auto_ipc.py",
+          "bytes": 12018,
+          "sha256": "cbc3199106ff818e0cd03cba30541cb3f55685044d5841bb302dd5009c29ea51"
+        },
+        {
+          "path": "MartinAI/martin_ai/danger_settings.py",
+          "bytes": 1455,
+          "sha256": "62b6714778b46481fcc524b85a404d343a6dba4e8072ba04881dad6b2281da9b"
+        },
+        {
+          "path": "MartinAI/martin_ai/voice_status.py",
+          "bytes": 2235,
+          "sha256": "588bd7fc9eb52288096e7afb70365871c497092d43c0aedc74428da3a27625aa"
+        },
+        {
+          "path": "MartinAI/tests/test_perception_a15.py",
+          "bytes": 17931,
+          "sha256": "0284f7463e11198477e4d5d49b1e45888f2cf8be4b5eef7c9e56d010c67c4341"
+        },
+        {
+          "path": "MartinAI/tests/test_perception_geometry.py",
+          "bytes": 2744,
+          "sha256": "b4384f083e20ed0244abe6167b8275af555001dbacdf3e342e4bac9b05f986eb"
+        },
+        {
+          "path": "MartinAI/tests/test_meadows_a15.py",
+          "bytes": 17070,
+          "sha256": "6b994c923d49f113fcad056f50e6e179bd9e54b41045f635a1a255ad061b69c8"
+        }
+      ]
+    }
+  }
+}

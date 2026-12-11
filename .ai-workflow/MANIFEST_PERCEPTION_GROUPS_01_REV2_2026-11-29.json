@@ -1,0 +1,138 @@
+{
+  "task": "MARTIN-PERCEPTION-GROUPS-01 — REV2 snapshot (G1/G2/G3 remediation)",
+  "generated_at_utc": "2026-11-29T22:30:00+00:00",
+  "revision": 2,
+  "responds_to": "AUDIT_CODEX_PERCEPTION_GROUPS_01_2026-11-29.md (review cycle 1 of 3, NOT READY)",
+  "note": "SHA-256 of raw bytes of the ACTUAL working-tree content (dirty tree on codex/martin-perception-groups-01; nothing reset or cleaned; no commit/push). REV1 report/handoff/manifest are preserved unchanged as the reviewed snapshot (hashes independently verified by the audit). This manifest does NOT authorize deployment; the implementer has not self-approved.",
+  "identity": {
+    "worktree": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01",
+    "python_root": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01\\MartinAI",
+    "branch": "codex/martin-perception-groups-01",
+    "head": "6afad4108b1e191520558cf19b99f4926739dd7b"
+  },
+  "rev2_edits": [
+    {
+      "path": "MartinAI/martin_live/event_reactions.py",
+      "bytes": 47374,
+      "sha256": "92cdc18699a7988a13c9548e7fd9805eb7d37e789ec5675b97ca9afec574670c",
+      "role": "G1: in_flight_tiers (admitted evidence), ack_event(event_id, delivered) commits only the delivered representation; pacing key commits the SPOKEN representation"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_dialogue.py",
+      "bytes": 35299,
+      "sha256": "4b90670e107cbd183801f32e90436bab5f87bb101af3726a92611322b32e4b71",
+      "role": "G1/G3: guard carries the final members/tier evidence and claimed coverage"
+    },
+    {
+      "path": "MartinAI/martin_ai/remote_speech.py",
+      "bytes": 7579,
+      "sha256": "d3ba8a6901b81cd4ecf35f9851aded4f3b7b8b04e1ca52c17ffc12e57423a25a",
+      "role": "G3: coverage-aware speech guard (exact claims need complete data); delivered representation rides speech frames"
+    },
+    {
+      "path": "MartinAI/martin_ai/unified_gui.py",
+      "bytes": 53199,
+      "sha256": "5343cf5be49928986aad927edc346e2fcafd6d4277296635ec9b90551e693e3f",
+      "role": "G1: ack frame carries delivered_members"
+    },
+    {
+      "path": "MartinAI/martin_live/voice_worker.py",
+      "bytes": 34248,
+      "sha256": "b0a41bc08e848970c4231334fdb9bffd53bba52bcd521cfe1f6f84299c499bb1",
+      "role": "G1: forwards the delivered representation to engine.ack"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_text.py",
+      "bytes": 22799,
+      "sha256": "54262ad333cce7ce8d6c85c2feddfc00e5146cd9b0c701778129e58c1300ec7c",
+      "role": "summary rows gain stars (tier evidence for the delivered representation)"
+    },
+    {
+      "path": "MartinAI/martin_live/perception.py",
+      "bytes": 19052,
+      "sha256": "6aa7d963b4773ee5ed51a8162e3001521a1e2a30fdf17ba9eac2886957baa897",
+      "role": "G2: unclassified_count distinguishes unnameable confirmed enemies"
+    },
+    {
+      "path": "MartinAI/martin_ai/factual_queries.py",
+      "bytes": 19743,
+      "sha256": "194126ea83d9c213afa53d9dd3b5182e6482e9e4eeedda06feef96c007ec6e53",
+      "role": "G2: unknown-only and mixed known/unknown answers"
+    },
+    {
+      "path": "MartinAI/tests/test_perception_stage_b_delivery.py",
+      "bytes": 26048,
+      "sha256": "ba57f5faedc9dff6f5dba031691ae9a3e9b52587faefdcacbc748f4c6a9afa06",
+      "role": "guard/summary shape updates for the delivered representation and perception_status"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_perception_audio_01_regressions.py",
+      "bytes": 51699,
+      "sha256": "d77712af2c7f91d2e17aa4c424f2c6ceaff4bbd40bc8532eb493ed9c381b6939",
+      "role": "G1/G2/G3 combined regressions (child result + speech/resolution frames + tracker state together)"
+    }
+  ],
+  "reports_rev2": [
+    {
+      "path": ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_GROUPS_01_REV2_2026-11-29.md",
+      "bytes": 8298,
+      "sha256": "08d6c36bf4fe89cf0710388abff0a6f68d57870efb5d0d99b835e145f2a33ba6"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_PERCEPTION_GROUPS_01_REV2_2026-11-29.md",
+      "bytes": 4862,
+      "sha256": "df06e8c1e79779462d97b532a6740e70ab03dcc131d840b525192323075b2229"
+    }
+  ],
+  "preserved_historical": {
+    "note": "Byte-identical; do not overwrite (REV1 manifest hash was verified by the audit).",
+    "files": [
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_GROUPS_01_2026-11-29.md",
+      ".ai-workflow/HANDOFF_MIMO_PERCEPTION_GROUPS_01_2026-11-29.md",
+      ".ai-workflow/MANIFEST_PERCEPTION_GROUPS_01_2026-11-29.json",
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_REV2_2026-11-29.md",
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_REV3_2026-11-29.md",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_01_FINAL_2026-11-29.json",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_01_REV2_2026-11-29.json",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_01_REV3_2026-11-29.json",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_DONORS_2026-11-29.json",
+      ".ai-workflow/frozen-donors/A15-PERCEPTION/"
+    ]
+  },
+  "runtime_evidence": {
+    "bridge_config_path": "%APPDATA%/r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg (launcher-hardcoded)",
+    "endpoint": "http://127.0.0.1:8765 (token redacted)",
+    "on_disk_dll_profile_new": "8bb5842bd9b1ff1e5c07f3bdc78d259cc6eea24428ac9f921f50d96d2448bc2c (2026-11-27 19:44) — on-disk file identity only, NOT proof of the assembly a running game loaded",
+    "staged_dll_not_deployed": "8783607fac4000f67bb303ff34f7ceb92ba7c21ffced414a54780fd4c4b87d5d",
+    "live_probe": "UNREACHABLE at implementation time; no running-instance identity/capability captured",
+    "quoted_denial_attribution": "INFERENCE: the sentence is absent from the inspected Python source and no deterministic route produces it; no intent/turn/runtime trace was captured, so the producing process is not conclusively established"
+  },
+  "verification": {
+    "pytest": "2118 passed, 0 failed (exit 0)",
+    "ruff_check": "clean (exit 0)",
+    "ruff_format": "135 files formatted (exit 0)",
+    "bandit": "no findings (exit 0)",
+    "csharp": "no changes; staged DLL unchanged; dotnet restore remains broken machine-wide (use --no-restore)"
+  },
+  "rollback": {
+    "python": "All work uncommitted on codex/martin-perception-groups-01. Restore only the files listed in rev2_edits (plus REV1 lists if needed) after copying anything required; NEVER git reset --hard / git clean -fdx — the tree carries this task's and prior workstreams' state.",
+    "game_profiles": "Untouched; nothing deployed."
+  },
+  "status": {
+    "group_warnings": "source-complete; G1 delivery accounting corrected; live gameplay acceptance pending",
+    "factual_enemy_answers": "source-complete; G2 honesty for unclassified enemies; live acceptance pending",
+    "speech_boundary_coverage": "G3 corrected (lower-bound preserved at both boundaries)",
+    "occasional_repeat_investigation": "OPEN — evidence-limited; no duplicate reproduced",
+    "audio_montif2": "provisional user acceptance with known residual echo; not fixed; out of scope",
+    "t2_grounding": "OPEN — carried, not waived"
+  },
+  "open_gates": [
+    "Independent review cycle 2 of 3",
+    "Manual acceptance checklist in the user's game session",
+    "Repeat-warning evidence capture on recurrence",
+    "Runtime verification (running-instance config/endpoint/loaded DLL/capability/session identity) before any live enablement",
+    "Audio A/B capture still owed for the residual echo root cause",
+    "Prior T2 relative-health-reference finding remains OPEN"
+  ]
+}

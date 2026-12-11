@@ -1,0 +1,170 @@
+{
+  "task": "MARTIN-PERCEPTION-AUDIO-01 — final snapshot (Stage A code + Stage B pre-attack perception)",
+  "generated_at_utc": "2026-11-29T16:20:00+00:00",
+  "note": "SHA-256 of raw bytes of the ACTUAL final working-tree content (the tree is dirty; HEAD alone does not identify the implementation). Immutable snapshot for independent review. Donor freeze evidence lives in MANIFEST_PERCEPTION_AUDIO_DONORS_2026-11-29.json and in .ai-workflow/frozen-donors/A15-PERCEPTION/ (pre-change copies whose hashes match that manifest). This manifest does NOT authorize deployment; the implementer has not self-approved.",
+  "identity": {
+    "worktree": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01",
+    "python_root": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01\\MartinAI",
+    "branch": "codex/martin-perception-audio-01",
+    "head": "6afad4108b1e191520558cf19b99f4926739dd7b",
+    "bridge_worktree": "D:\\Projects\\Offline-Companions-Reborn\\A15-PERCEPTION",
+    "bridge_branch": "codex/a15-perception-backend",
+    "bridge_head": "52ee388176622ee564c5b5f846286e08005a897c"
+  },
+  "continuation_edits": [
+    {
+      "path": "MartinAI/martin_live/event_reactions.py",
+      "bytes": 31718,
+      "sha256": "6195c77b4a7876aa60e59c5918803aa0a43ad5072efbdf779aa04b824a7aba6a",
+      "role": "ENEMY_SPOTTED emission state machine, per-instance cooldown policy, engine rendered line"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_text.py",
+      "bytes": 22261,
+      "sha256": "6490778bb4a569376d730568cae4049a47d6be4cd8e952b39b1fb909e2c20d92",
+      "role": "validated perception_enemies summary attached outside the LLM context"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_dialogue.py",
+      "bytes": 34686,
+      "sha256": "2dc1de97e2c9301233b0a30092d90a11a75b88a988abc1123afccec0ca2a7ef7",
+      "role": "react_rendered dispatch + _render_enemy_warning regeneration + enemy_warning_guard"
+    },
+    {
+      "path": "MartinAI/martin_ai/remote_speech.py",
+      "bytes": 4870,
+      "sha256": "7036f1fed16d50a3d473b2567a051b295f22becd0bce068b0a8dbe5171279fc7",
+      "role": "speech-boundary recheck of the spotted enemy"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_memory_a4.py",
+      "bytes": 20552,
+      "sha256": "23b3a1895c06bcefc2c4bbbf540cc6d4d5e46539d3e4fbf111f5179244888f69",
+      "role": "event type propagated into the child's validated event dict"
+    },
+    {
+      "path": "MartinAI/tests/test_perception_stage_b_delivery.py",
+      "bytes": 20660,
+      "sha256": "ad303f8e1699c5a785c4c8bb80468fe163f57410d12a7c211d449ab2f27f795b",
+      "role": "29 new behavioral tests (detection, policy, delivery, speech boundary, F6 guard)"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_reremediation_creature_identification.py",
+      "bytes": 25495,
+      "sha256": "c820f5c4aa13cef8697d694b0822ef9b1e4d72ddd2d4535ecd5dcbf1a945edd6",
+      "role": "harness encoding fix (explicit UTF-8) on the pinned-worker subprocess test"
+    },
+    {
+      "path": "A15-PERCEPTION/MartinBridge/Http/PerceptionValues.cs",
+      "bytes": 8576,
+      "sha256": "c5c9e1f4f7eb4e4b06986ae73bea9b72da01213d44adcc937123eb72cccb1339",
+      "role": "nullable raw_level/stars/health/max_health/alerted enrichment + StarsFromRawLevel"
+    },
+    {
+      "path": "A15-PERCEPTION/MartinBridge/PerceptionProbe.cs",
+      "bytes": 7588,
+      "sha256": "67d64f62630f3ff172d09acc9982592e15754feb182500f04966c409abace612",
+      "role": "collector enrichment via Character.GetLevel/GetHealth/GetMaxHealth; alerted stays UNKNOWN"
+    },
+    {
+      "path": "A15-PERCEPTION/MartinBridge.Tests/TransportTests.cs",
+      "bytes": 65370,
+      "sha256": "53bf7be251b69f252cbe4279f6cd413b63a6556542b47ece07cca50f6e7218b4",
+      "role": "reconciled 2 stale donor assertions (Deer species map, shape-check semantics) + enrichment tests"
+    }
+  ],
+  "carried_files_verified_in_place": [
+    {
+      "path": "MartinAI/martin_live/perception.py",
+      "bytes": 13321,
+      "sha256": "c1b597abe7cc94bc6fd1f5bc32087c400825937676864de5839e75a6c8295d75",
+      "role": "Stage B-i perception decision module (pre-existing at continuation; verified, not modified)"
+    },
+    {
+      "path": "MartinAI/tests/test_perception_stage_b.py",
+      "bytes": 9314,
+      "sha256": "9da5d90031819642e0b6a7a7776d3e4f2a73d85ee21a02c1f72a7f8c91342222",
+      "role": "27 tests for the decision module (pre-existing; verified)"
+    },
+    {
+      "path": "MartinAI/martin_live/voice_worker.py",
+      "bytes": 32069,
+      "sha256": "8c9f9254bc76b0a02b963096b13971cda2e146ec3199c408ecba2620dbaf0d48",
+      "role": "Stage A bounded shutdown + epoch notifications (carried dirty work)"
+    },
+    {
+      "path": "MartinAI/martin_ai/unified_process.py",
+      "bytes": 10828,
+      "sha256": "647a755ab418731b1e917b3a8e1da030cceaaa63d40b1969ecd1897696a03c95",
+      "role": "Stage A owned-process release (carried dirty work)"
+    },
+    {
+      "path": "MartinAI/martin_ai/voice_dialogue.py",
+      "bytes": 14482,
+      "sha256": "e8cc162c5ada34287174779e10daaaf06d8fc2f44471b61975dfd3edd868d669",
+      "role": "Stage A release_owned_child escalation (carried dirty work)"
+    },
+    {
+      "path": "MartinAI/tests/test_stage_a_audio_shutdown.py",
+      "bytes": 11386,
+      "sha256": "fda269e4a312829b8c7dce29c77ce3b07d2a480d864d79b3d0280cd5254549ba",
+      "role": "Stage A behavioral tests (carried dirty work)"
+    }
+  ],
+  "reports": [
+    {
+      "path": ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      "bytes": 21050,
+      "sha256": "d3a9c945cb976d0f9463938372464cc35044ff6fc86a9a03b3463f848fd57eed"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      "bytes": 8187,
+      "sha256": "846be5672315b0a8d380386406c6c4db5b864d15c30c7e114ed17c49111b331c"
+    },
+    {
+      "path": ".ai-workflow/TASK_MIMO_PERCEPTION_AND_AUDIO_OUTPUT_2026-11-29.md",
+      "role": "task contract (unchanged)"
+    },
+    {
+      "path": ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_DONORS_2026-11-29.json",
+      "role": "pre-change donor freeze (unchanged, historical evidence)"
+    }
+  ],
+  "donor_freeze": {
+    "manifest": ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_DONORS_2026-11-29.json",
+    "preserved_copies": ".ai-workflow/frozen-donors/A15-PERCEPTION/",
+    "verified": "byte-identical to the donor manifest hashes at preservation time (2026-11-29, before any B-ii edit)",
+    "reconciliation_note": "Two stale donor test assertions were reconciled in TransportTests.cs (SpeciesCode('Deer') vs the audited live map; Observation species whitelist vs shape-check). Historical test counts from the donor era must not be cited without this note."
+  },
+  "built_artifact": {
+    "path": "A15-PERCEPTION/MartinBridge/bin/Release/net472/MartinBridge.dll",
+    "bytes": 79872,
+    "sha256": "8783607fac4000f67bb303ff34f7ceb92ba7c21ffced414a54780fd4c4b87d5d",
+    "built_at_utc": "2026-11-29",
+    "configuration": "Release/net472",
+    "deployed": false,
+    "deploy_note": "csproj has NO DeployToPlugins target; nothing was copied into any game profile. Deployment and independent review are separate user decisions (see report §7 for the staging plan)."
+  },
+  "verification": {
+    "pytest": "2060 passed, 0 failed (exit 0)",
+    "ruff_check": "clean (exit 0)",
+    "ruff_format": "134 files formatted (exit 0)",
+    "bandit": "no findings (exit 0)",
+    "martinbridge_tests": "514 passed, 0 failed (exit 0, run with the MartinBridge source dir argument)",
+    "martinbridge_plugin_build": "clean (exit 0)",
+    "known_environment_limit": "dotnet restore is broken machine-wide (NuGet 6.11 XPlatMachineWideSetting path1 NRE); builds used --no-restore with pre-existing project.assets.json and the populated global package cache"
+  },
+  "rollback": {
+    "python": "All work is uncommitted on codex/martin-perception-audio-01 on top of 6afad41. Restore only the files listed in continuation_edits from git after copying anything needed; NEVER git reset --hard / git clean -fdx wholesale — the dirty tree carries this task's and prior workstreams' state.",
+    "bridge": "PerceptionValues.cs / PerceptionProbe.cs / TransportTests.cs can be restored byte-exactly from .ai-workflow/frozen-donors/A15-PERCEPTION/ if the enrichment is rejected; the built DLL is disposable output.",
+    "game_profiles": "Untouched. Any later test-profile deployment rolls back with a single file restore of the previously recorded DLL."
+  },
+  "open_gates": [
+    "User audible acceptance of Stage A (blocking before enabling perception warnings live)",
+    "Independent review (implementer must not self-approve)",
+    "Separate deployment decision for an isolated test profile",
+    "Live perception/stars acceptance on the isolated profile",
+    "Prior T2 relative-health-reference finding remains OPEN and is not waived"
+  ]
+}

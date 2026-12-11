@@ -30,5 +30,12 @@ Thumbs.db
 # Local Martin persona/integration state: never commit memory, credentials or models.
 /MartinAI/.chasm-memory-a7/
 /MartinAI/.chasm-memory-a7-candidate/
+/MartinAI/.martin-state/
 /MartinAI/.chasm-persona-scenarios/
 /MartinAI/.silero/
+
+# Test harness temp trees and local build output (never source).
+.ai-workflow/**/_r2_tmp/
+.ai-workflow/**/r2_build_out/
+*.gguf
+MartinAI/.tmp_probe*.py

@@ -1,0 +1,213 @@
+{
+  "task": "MARTIN-CREATURE-IDENTIFICATION-01 cycle-4-fixes (T2 default-deny) remediation snapshot",
+  "generated_at_utc": "2026-11-29T09:15:12.927156+00:00",
+  "branch": "codex/martin-creature-identification-01",
+  "head": "6afad4108b1e191520558cf19b99f4926739dd7b",
+  "note": "Immutable manifest of the dirty working tree after the cycle-4-fixes (T2 default-deny subject gate) remediation. File hash: sha256 of raw bytes. Whole-tree fingerprint algorithm (matching AUDIT_CODEX_MIMO_CREATURE_IDENTIFICATION_2026-11-28): sort repo-relative POSIX paths of all .py files below MartinAI (__pycache__ excluded); SHA-256 over, per file, path UTF-8 + NUL + raw bytes + NUL, concatenated in that order. Excludes only itself. Earlier manifests (REREMEDIATION, S1_S2, ROUND3_FIXES) are retained unchanged and ARE listed here.",
+  "python_tree_fingerprint": {
+    "files": 130,
+    "sha256": "0b9fe15a33739170227daaf58cfa870cd5962a40800f80aad59bd8807a868c25"
+  },
+  "files": [
+    {
+      "path": ".ai-workflow/AUDIT_CODEX_CONTEXT_GROUNDING_2026-11-28.md",
+      "bytes": 8392,
+      "sha256": "0d8b25fdb401935bdb4e50b977a986f34f9454f9a2f2489645069134df783730"
+    },
+    {
+      "path": ".ai-workflow/AUDIT_CODEX_CREATURE_IDENTIFICATION_CYCLE4_2026-11-28.md",
+      "bytes": 8393,
+      "sha256": "d3d91567a439a5adac465c3b499e331b6018f307012ed04e30d5ed036ebb6d50"
+    },
+    {
+      "path": ".ai-workflow/AUDIT_CODEX_CREATURE_IDENTIFICATION_REREMEDIATION_2026-11-28.md",
+      "bytes": 11499,
+      "sha256": "54a08c003848ba1097333fb2d0effdb8c984356ac23a88a0522f3674816a74eb"
+    },
+    {
+      "path": ".ai-workflow/AUDIT_CODEX_CREATURE_IDENTIFICATION_ROUND3_2026-11-28.md",
+      "bytes": 10436,
+      "sha256": "0c30800f5017df3fb9b2823b97b1b800d9806e0a8356e3578d9abb89f19199f6"
+    },
+    {
+      "path": ".ai-workflow/AUDIT_CODEX_MIMO_CREATURE_IDENTIFICATION_2026-11-28.md",
+      "bytes": 18801,
+      "sha256": "c59b4a59099467c9fe99ede09826ff873c09e13ec4d6ae4b2b157573f51219a9"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_CREATURE_IDENTIFICATION_2026-11-28.md",
+      "bytes": 4752,
+      "sha256": "afca4e944fbff194bafb00426c7a12e8dc4ccac06ae5419a75bcffb25d04d6be"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_CREATURE_IDENTIFICATION_CYCLE4_FIXES_2026-11-29.md",
+      "bytes": 4502,
+      "sha256": "ee6b237a84d78e680e13a8af4e917300c6447cbc152ae142a7975052a7855d80"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_CREATURE_IDENTIFICATION_REREMEDIATION_2026-11-28.md",
+      "bytes": 5525,
+      "sha256": "cbe606db6602f61799c9f2dbabe783b3c9310a971102a9169427c57f721e0272"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_CREATURE_IDENTIFICATION_ROUND3_FIXES_2026-11-28.md",
+      "bytes": 4288,
+      "sha256": "24c8ecc2df6b139c70621ee6e66979a396a9da2fd04924ad569ca802ed939750"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_CREATURE_IDENTIFICATION_S1_S2_2026-11-28.md",
+      "bytes": 3971,
+      "sha256": "fdc694a8bc747eb970a53d6f8a318f5eea1d6c9d92aca95e600afb155f88eef0"
+    },
+    {
+      "path": ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_CREATURE_IDENTIFICATION_2026-11-28.md",
+      "bytes": 41115,
+      "sha256": "d26b8a10362e1c7b5b642ffd77d9a35ee25b24ed094cc68e823548c581fb2442"
+    },
+    {
+      "path": ".ai-workflow/MANIFEST_CREATURE_IDENTIFICATION_REREMEDIATION_2026-11-28.json",
+      "bytes": 6242,
+      "sha256": "851db19bc18d9aea222b2bc19b3570e06a7845198f8366b3278617ee4ffbb0a7"
+    },
+    {
+      "path": ".ai-workflow/MANIFEST_CREATURE_IDENTIFICATION_ROUND3_FIXES_2026-11-28.json",
+      "bytes": 7750,
+      "sha256": "8fd9074f25010dd7def762546599d824b703898fdb2475786be7bc489a37f5e3"
+    },
+    {
+      "path": ".ai-workflow/MANIFEST_CREATURE_IDENTIFICATION_S1_S2_2026-11-28.json",
+      "bytes": 7165,
+      "sha256": "2a5e7d036cb5f94b358b46f9010c024346ffdb8e2832deddfaa0951eb2c7024d"
+    },
+    {
+      "path": ".ai-workflow/TASK_MIMO_CREATURE_IDENTIFICATION_AND_AUDIT_FIXES_2026-11-28.md",
+      "bytes": 18433,
+      "sha256": "5ca91cba76484d3496771cd62f58287c90a62df350cea110d0e85f5876a18b18"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_dialogue.py",
+      "bytes": 31658,
+      "sha256": "9d2bf3e8b0782b6314083998560b13245b69cb7b66664b6af0957d9dc22b0b9b"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_memory_a4.py",
+      "bytes": 20429,
+      "sha256": "e8c545243a28011e6cfd0de412ddded1ba0dab1a6866c45150390f42355c9edd"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_reflection.py",
+      "bytes": 21444,
+      "sha256": "bc0094dd52bd4ecd32572f933edbf6927cba6a4e6d768fd18697043cf465af30"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_text.py",
+      "bytes": 20326,
+      "sha256": "a62a4ea5304c64a9038a2c6fce18f0c5b21b4a9c2a833c535288dc5d24c0c13f"
+    },
+    {
+      "path": "MartinAI/martin_ai/creatures.py",
+      "bytes": 20857,
+      "sha256": "9138a66f6c512f62ce70aa19a322cb05d32569cf738b40a95c161680436cec9d"
+    },
+    {
+      "path": "MartinAI/martin_ai/factual_queries.py",
+      "bytes": 15848,
+      "sha256": "d3c9114aaee26f29920ec8e475cd95c2224e4b6bc8f3a1d5756df3fba4087b97"
+    },
+    {
+      "path": "MartinAI/martin_ai/persona_speech.py",
+      "bytes": 47335,
+      "sha256": "aad3fc7aafd4031229a6584e8437eda986fd64aa73b1e0b636b3a7d359c6644b"
+    },
+    {
+      "path": "MartinAI/martin_ai/remote_speech.py",
+      "bytes": 3858,
+      "sha256": "05bf6dd0a73fc151e1fc6fe335e1e6aeaf79967db7738332f1a3877583357de1"
+    },
+    {
+      "path": "MartinAI/martin_ai/unified_gui.py",
+      "bytes": 48686,
+      "sha256": "de828e992624dfb83ef0fa98f3ced34b1af1fcb1d49c1459d2abc5a0fab97532"
+    },
+    {
+      "path": "MartinAI/martin_live/event_reactions.py",
+      "bytes": 22376,
+      "sha256": "c49c9bd8ca0c732943345f8055283473323683908f3f515b4e93758a50d752dc"
+    },
+    {
+      "path": "MartinAI/martin_live/voice_worker.py",
+      "bytes": 30690,
+      "sha256": "0e34103c49676950b81f5b9ab95510a0006373b4c45c45bdef92e45ec1a16d7e"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_cycle5_creature_identification_t2.py",
+      "bytes": 6756,
+      "sha256": "4b484a7f476c844581f29c4ff011a73c01e4e5f5815c6e397612f92d2aabedb9"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_fixes_creature_identification.py",
+      "bytes": 21465,
+      "sha256": "29bd87a7df6f84d7c0ac17b5eba563a56edcb4d7ec921ed4025e5ada97fda80d"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_reremediation_creature_identification.py",
+      "bytes": 24872,
+      "sha256": "bda5634f97881616f65f9f1a154891150953b08ff17c45e11ce85efc927d08e3"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_rerereview_creature_identification_s1_s2.py",
+      "bytes": 13738,
+      "sha256": "2251962d2caea02770f71f9698907f26638bc203124decf6e218a353ff0ed035"
+    },
+    {
+      "path": "MartinAI/tests/test_chasm_dialogue.py",
+      "bytes": 27068,
+      "sha256": "7612cec6c3b2f5b6a3a40eb101c166569008ce4e30f1e659d6cce83bc1743c62"
+    },
+    {
+      "path": "MartinAI/tests/test_context_grounding.py",
+      "bytes": 7455,
+      "sha256": "c3328287b41ae6501b2a196a9291bebe4ea65f7ff904b12be23e90ac9045ed08"
+    },
+    {
+      "path": "MartinAI/tests/test_creature_identification_stage_b.py",
+      "bytes": 16922,
+      "sha256": "4b39291a6dfe24694cff6ee127c0f0209f09c682d5077ef22e27328a17346fdf"
+    },
+    {
+      "path": "MartinAI/tests/test_event_reactions.py",
+      "bytes": 12885,
+      "sha256": "b11c93fc3f7b656d8193dd8a41b352d54bf1e8fbf973226f1c9ad2a23fbbeaef"
+    },
+    {
+      "path": "MartinAI/tests/test_factual_a133.py",
+      "bytes": 11302,
+      "sha256": "3cf6fca9eca35a1a235dda2b2c236519d2f253b1dfc29d6c7836e195858323e8"
+    },
+    {
+      "path": "MartinAI/tests/test_persona_speech_evidence.py",
+      "bytes": 3093,
+      "sha256": "fb3f064a76fdf5b328772fe3482b482f99473970898f26b9605004b451d3c013"
+    },
+    {
+      "path": "probe_contour.py",
+      "bytes": 7920,
+      "sha256": "9665003864f0160502467c7f5f287d738fdb87ea0418e1145b7be6c98002da2b"
+    },
+    {
+      "path": "results/contour_4b_llama.log",
+      "bytes": 3536,
+      "sha256": "ad1d323d9f5c5cfd6e29495905f0dfdd6a0df91ce120c135bbf2f01c5d1566f8"
+    },
+    {
+      "path": "results/contour_9b_llama.log",
+      "bytes": 3496,
+      "sha256": "4f841f9d6da6f9481b68db8579c37b34c17aca26e070a1fbd7dda731649d797a"
+    },
+    {
+      "path": "results/contour_probes.jsonl",
+      "bytes": 4286,
+      "sha256": "e4187de7c47fc406bd5c48896f3937eafe53f0515c5ac9f2b12c72beff498fe1"
+    }
+  ]
+}

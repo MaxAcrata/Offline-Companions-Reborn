@@ -1,0 +1,129 @@
+{
+  "task": "MARTIN-PERCEPTION-GROUPS-01 — perception groups and factual enemy answers",
+  "generated_at_utc": "2026-11-29T21:15:00+00:00",
+  "note": "SHA-256 of raw bytes of the ACTUAL working-tree content (dirty tree carried onto the direction branch via git checkout -b; nothing reset or cleaned; no commit/push). All prior artifacts (PERCEPTION-AUDIO REV1/2/3, donor freeze, earlier audits) are preserved unchanged. This manifest does NOT authorize deployment; the implementer has not self-approved.",
+  "identity": {
+    "worktree": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01",
+    "python_root": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01\\MartinAI",
+    "branch": "codex/martin-perception-groups-01",
+    "carried_from_branch": "codex/martin-perception-audio-01",
+    "head": "6afad4108b1e191520558cf19b99f4926739dd7b"
+  },
+  "changed_sources": [
+    {
+      "path": "MartinAI/martin_ai/creatures.py",
+      "bytes": 22912,
+      "sha256": "059149bdc2f6fdc87bd49a929a367b7dcf0041ea2196eceaff9813da133b6afe",
+      "role": "explicit Russian count forms (RU_COUNT_FORMS) for deterministic group wording"
+    },
+    {
+      "path": "MartinAI/martin_live/perception.py",
+      "bytes": 18159,
+      "sha256": "954e742ec188940a2164e15368d71907547306153e50e63ef17e408fd71675c9",
+      "role": "shared validated enemy view: enemy_groups, group_warning_text, enemy_answer_text, bounded numerals"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_text.py",
+      "bytes": 22302,
+      "sha256": "047362a6d403a74ccbca82e6889971cd2bf93bacbf25ca4e1f6a07bee9075848",
+      "role": "perception_status addendum (absent/stale/unavailable/unsupported/available/partial) beside perception_enemies"
+    },
+    {
+      "path": "MartinAI/martin_ai/factual_queries.py",
+      "bytes": 18985,
+      "sha256": "3accebf766807c9a8de25667b17ffdfaa7a354214757f1b75519ccd317793c7a",
+      "role": "grounded enemies answers from the shared view; ordinary question routes; target-only fallback; obsolete denial removed"
+    },
+    {
+      "path": "MartinAI/martin_live/event_reactions.py",
+      "bytes": 43969,
+      "sha256": "3b2c81737a5c64784ee51626c5f3dda6d7f9eac98a43383dbea8590e2d3f6372",
+      "role": "per-species group emission (count/instance_ids/members/lower_bound), group in-flight + ack marks claimed members delivered, pacing key identity+species+count+tier"
+    },
+    {
+      "path": "MartinAI/martin_ai/chasm_dialogue.py",
+      "bytes": 34038,
+      "sha256": "b4800053d76d0be2a78ca75a2d1a5838cb74854b1a927cc542526645641b4a79",
+      "role": "group revalidation: current-count regeneration (shrink -> smaller group), freshest render ships"
+    },
+    {
+      "path": "MartinAI/martin_ai/remote_speech.py",
+      "bytes": 6413,
+      "sha256": "0fdd87d0b38e82c6fb5dd87337f88d0687226afcfb1f07e852e5115d4f9a78ba",
+      "role": "count-based speech guard (never say two if only one remains confirmed)"
+    }
+  ],
+  "changed_tests": [
+    {
+      "path": "MartinAI/tests/test_perception_stage_b.py",
+      "bytes": 10675,
+      "sha256": "9f97a1be744949184fba17f8cbd723020726db8d36d1e8bc1194a6e9265fe85a",
+      "role": "group wording forms (singular/plural/lower-bound/pluralia/invalid counts)"
+    },
+    {
+      "path": "MartinAI/tests/test_perception_stage_b_delivery.py",
+      "bytes": 25283,
+      "sha256": "a0ed19c5fb11b543e6d2eb94044f140e8c6b1a2d0402ed5a0127e19e844bf8ff",
+      "role": "group emission/lifecycle + child count regeneration + speech count guard"
+    },
+    {
+      "path": "MartinAI/tests/test_factual_a133.py",
+      "bytes": 12385,
+      "sha256": "d4e78b1e9588dea86a5ecbf5548bef68c94302efcf1987a8378da4ef6589991a",
+      "role": "enemies answers: unavailable vs target-only fallback wording"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_perception_audio_01_regressions.py",
+      "bytes": 38138,
+      "sha256": "3534ab77bcee01e3b8bcd99ac3323fb77d3d1bb9f0f4c95315207bb722128179",
+      "role": "GROUPS-01 regressions (duplicate rows, silent membership, sequential addition, speech shrink kill, neutral/unknown/stale, partial omissions, factual answers, question routing) + preserved delivery-contract suite"
+    }
+  ],
+  "reports": [
+    {
+      "path": ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_GROUPS_01_2026-11-29.md",
+      "bytes": 13978,
+      "sha256": "1a03dd6bd074b38db11e2e6e310f249e1a810ba633625ab74ce4743449ec25b4"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_PERCEPTION_GROUPS_01_2026-11-29.md",
+      "bytes": 5669,
+      "sha256": "888582554ccdf4ab8af81bac929fd01fafd4d21f30e95c15f6e8a93e72fd5d3f"
+    }
+  ],
+  "runtime_evidence": {
+    "bridge_config_path": "%APPDATA%/r2modmanPlus-local/Valheim/profiles/New/BepInEx/config/Martin.Bridge.cfg (launcher-hardcoded)",
+    "endpoint": "http://127.0.0.1:8765 (token redacted)",
+    "bound_companion_id_config": "6e7e0995e1594e47b4793ddc82224821",
+    "loaded_bridge_dll_profile_new": "8bb5842bd9b1ff1e5c07f3bdc78d259cc6eea24428ac9f921f50d96d2448bc2c (2026-11-27 19:44)",
+    "staged_dll_not_loaded": "8783607fac4000f67bb303ff34f7ceb92ba7c21ffced414a54780fd4c4b87d5d",
+    "live_probe": "UNREACHABLE at implementation time (game/Bridge not running) — per-sample observation capture not available; user observations are not replayable from this snapshot",
+    "quoted_denial_trace": "exact sentence absent from source (LLM free-dialogue output); deterministic enemies intent had a different obsolete sentence"
+  },
+  "verification": {
+    "pytest": "2108 passed, 0 failed (exit 0)",
+    "ruff_check": "clean (exit 0)",
+    "ruff_format": "135 files formatted (exit 0)",
+    "bandit": "no findings (exit 0)",
+    "csharp": "no changes this task; staged DLL unchanged; dotnet restore remains broken machine-wide (use --no-restore)"
+  },
+  "rollback": {
+    "python": "All work uncommitted on codex/martin-perception-groups-01 (dirty tree carried from codex/martin-perception-audio-01; nothing reset/cleaned). Restore only the files listed above after copying anything needed; NEVER git reset --hard / git clean -fdx — the tree carries this task's and prior workstreams' state.",
+    "game_profiles": "Untouched; nothing deployed. The running profile loads its own DLL (see runtime_evidence)."
+  },
+  "status": {
+    "group_warnings": "source-complete + regressions; live gameplay acceptance pending",
+    "factual_enemy_answers": "source-complete + regressions; live acceptance pending",
+    "occasional_repeat_investigation": "OPEN — evidence-limited; exactly-once contract retained; no duplicate reproduced",
+    "audio_montif2": "provisional user acceptance with known residual echo (user statement); not fixed; out of scope here",
+    "t2_grounding": "OPEN — carried, not waived"
+  },
+  "open_gates": [
+    "Independent review of GROUPS-01",
+    "Manual acceptance checklist in the user's game session",
+    "Repeat-warning evidence capture if a repeat recurs (observation/event/resolution ids)",
+    "Runtime verification (effective config/endpoint, loaded DLL hash, capability, session identity) before any live enablement",
+    "Audio A/B capture still owed for the residual echo root cause",
+    "Prior T2 relative-health-reference finding remains OPEN"
+  ]
+}

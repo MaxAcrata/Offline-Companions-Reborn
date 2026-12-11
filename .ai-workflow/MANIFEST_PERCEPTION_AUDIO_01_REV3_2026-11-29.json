@@ -1,0 +1,107 @@
+{
+  "task": "MARTIN-PERCEPTION-AUDIO-01 — REV3 snapshot (R2-1/R2-2/R2-3 remediation)",
+  "generated_at_utc": "2026-11-29T20:30:00+00:00",
+  "revision": 3,
+  "responds_to": "AUDIT_CODEX_PERCEPTION_AUDIO_01_REV2_2026-11-29.md (review cycle 2 of 3, NOT READY)",
+  "note": "SHA-256 of raw bytes of the ACTUAL working-tree content (dirty tree; HEAD alone does not identify the implementation). REV1/REV2 manifests and reports are preserved unchanged as historical snapshots (hashes independently verified by the audits). This manifest does NOT authorize deployment; the implementer has not self-approved. Next independent review is cycle 3 of 3; unresolved HIGH findings there require escalation, not a review-count reset.",
+  "identity": {
+    "worktree": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01",
+    "python_root": "D:\\Projects\\MARTIN-CONTEXT-GROUNDING-01\\MartinAI",
+    "branch": "codex/martin-perception-audio-01",
+    "head": "6afad4108b1e191520558cf19b99f4926739dd7b"
+  },
+  "rev3_edits": [
+    {
+      "path": "MartinAI/martin_live/event_reactions.py",
+      "bytes": 42235,
+      "sha256": "7971c460d58b0f3e701f34f3c777debe9bf4d181a366264ac6d1f7314832e0df",
+      "role": "R2-3 strict _resolve (ack/nack/release require exact nonnegative sent-generation equality, fail closed); R2-1 discard_in_flight(keep_event_id) correlated ownership"
+    },
+    {
+      "path": "MartinAI/martin_live/voice_worker.py",
+      "bytes": 33953,
+      "sha256": "126fde401ece904681f71319b7943b4b7e1558e099041a6b814170cd8a2c8604",
+      "role": "R2-1 turn-frame reaction_event_id ownership into notify_epoch; R2-2/R2-3 resolve_reaction with typed resolutions and fail-closed malformed frames"
+    },
+    {
+      "path": "MartinAI/martin_ai/unified_gui.py",
+      "bytes": 52562,
+      "sha256": "292bf311b15e353b4b0a48cf6912c9f58d885548b480537a7595dc614c6513cb",
+      "role": "R2-1 send(reaction_event_id) stamps the reaction's own turn frame; R2-2 typed outcome=delivered|release|failed on every resolution path"
+    },
+    {
+      "path": "MartinAI/tests/test_audit_perception_audio_01_regressions.py",
+      "bytes": 29911,
+      "sha256": "86bc72a8adfdd43e4409885a37d4d546348237ce0799d16e2b3f43777ea20911",
+      "role": "10 full-protocol regressions routing real GUI control frames (incl. turn) through Worker.control + LivePolicy + ReactionEngine; strict-API updates; reaction_frames docstring corrected"
+    }
+  ],
+  "reports_rev3": [
+    {
+      "path": ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_REV3_2026-11-29.md",
+      "bytes": 7006,
+      "sha256": "4a33416e9eb3a1720b9309ee8a1665cfc00d408fbcad7745286ef3beba72c8d6"
+    },
+    {
+      "path": ".ai-workflow/HANDOFF_MIMO_PERCEPTION_AUDIO_01_REV3_2026-11-29.md",
+      "bytes": 4881,
+      "sha256": "650033531115f97d01df05ddc32896c93520de9706e87dba5c0134b3021a157e"
+    }
+  ],
+  "preserved_historical": {
+    "note": "Byte-identical; do not overwrite.",
+    "files": [
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      ".ai-workflow/HANDOFF_MIMO_PERCEPTION_AUDIO_01_2026-11-29.md",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_01_FINAL_2026-11-29.json",
+      ".ai-workflow/IMPLEMENTATION_REPORT_MIMO_PERCEPTION_AUDIO_01_REV2_2026-11-29.md",
+      ".ai-workflow/HANDOFF_MIMO_PERCEPTION_AUDIO_01_REV2_2026-11-29.md",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_01_REV2_2026-11-29.json",
+      ".ai-workflow/MANIFEST_PERCEPTION_AUDIO_DONORS_2026-11-29.json",
+      ".ai-workflow/frozen-donors/A15-PERCEPTION/"
+    ]
+  },
+  "unchanged_this_revision": {
+    "note": "F2/F3 fixes, delivery lifecycle, deterministic regeneration, output guard, PTT/cancellation fences, compact health wording and the C# enrichment keep their REV2 identities (see MANIFEST_PERCEPTION_AUDIO_01_REV2_2026-11-29.json and MANIFEST_PERCEPTION_AUDIO_01_FINAL_2026-11-29.json).",
+    "files": [
+      "MartinAI/martin_live/perception.py",
+      "MartinAI/martin_ai/remote_speech.py",
+      "MartinAI/martin_ai/chasm_text.py",
+      "MartinAI/martin_ai/chasm_dialogue.py",
+      "MartinAI/martin_ai/chasm_memory_a4.py",
+      "A15-PERCEPTION/MartinBridge/Http/PerceptionValues.cs",
+      "A15-PERCEPTION/MartinBridge/PerceptionProbe.cs",
+      "A15-PERCEPTION/MartinBridge.Tests/TransportTests.cs"
+    ]
+  },
+  "built_artifact": {
+    "path": "A15-PERCEPTION/MartinBridge/bin/Release/net472/MartinBridge.dll",
+    "bytes": 79872,
+    "sha256": "8783607fac4000f67bb303ff34f7ceb92ba7c21ffced414a54780fd4c4b87d5d",
+    "deployed": false,
+    "note": "Unchanged in REV3. A staged DLL hash is artifact identity, not proof of the running Bridge (REV2 report §6 verification required before any live test)."
+  },
+  "verification": {
+    "pytest": "2092 passed, 0 failed (exit 0) — 2082 prior + 10 full-protocol regressions",
+    "ruff_check": "clean (exit 0)",
+    "ruff_format": "135 files formatted (exit 0)",
+    "bandit": "no findings (exit 0)",
+    "martinbridge_tests": "514 passed (exit 0, unchanged)",
+    "environment_notes": [
+      "dotnet restore broken machine-wide (NuGet 6.11 XPlatMachineWideSetting path1 NRE); builds use --no-restore"
+    ]
+  },
+  "rollback": {
+    "python": "All work uncommitted on codex/martin-perception-audio-01 on top of 6afad41. Restore only the files listed in rev3_edits (plus earlier manifest lists if needed) after copying anything required; NEVER git reset --hard / git clean -fdx — the dirty tree carries this task's and prior workstreams' state.",
+    "bridge": "Unchanged; REV1 restore path (.ai-workflow/frozen-donors/A15-PERCEPTION/) still applies.",
+    "game_profiles": "Untouched; launcher hardcodes the Bridge config under profile New (REV2 report §6)."
+  },
+  "open_gates": [
+    "User audible acceptance of Stage A (blocking; root cause remains a supported lifecycle hypothesis)",
+    "Cycle-3 independent review of REV3 (final cycle of 3; escalation if HIGH findings remain)",
+    "Isolated-profile verification before any perception test",
+    "Separate deployment decision for the staged DLL",
+    "Live perception/stars acceptance",
+    "Prior T2 relative-health-reference finding remains OPEN"
+  ]
+}
