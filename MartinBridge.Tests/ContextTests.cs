@@ -135,6 +135,19 @@ namespace MartinBridge.Tests
             check("species map: Greyling(Clone)", PerceptionValues.SpeciesCode("Greyling(Clone)") == "greyling", null);
             check("species map: AshLands-free unknown", PerceptionValues.SpeciesCode("Skeleton_Meadows_noarcher") == "unknown", null);
             check("species map: null prefab", PerceptionValues.SpeciesCode(null) == "unknown", null);
+            check("species map: Skeleton", PerceptionValues.SpeciesCode("Skeleton") == "skeleton", null);
+            check("species map: Skeleton(Clone)", PerceptionValues.SpeciesCode("Skeleton(Clone)") == "skeleton", null);
+            check("species map: Hare", PerceptionValues.SpeciesCode("Hare") == "hare", null);
+            check("species map: Hare(Clone)", PerceptionValues.SpeciesCode("Hare(Clone)") == "hare", null);
+            check("species map: TrainingDummy is non-creature",
+                PerceptionValues.SpeciesCode("piece_TrainingDummy") == PerceptionValues.NonCreature, null);
+            check("species map: TrainingDummy(Clone) is non-creature",
+                PerceptionValues.SpeciesCode("piece_TrainingDummy(Clone)") == PerceptionValues.NonCreature, null);
+            check("non-creature: piece_ prefix", PerceptionValues.IsNonCreature("piece_WoodWall"), null);
+            check("non-creature: deer is creature", !PerceptionValues.IsNonCreature("Deer"), null);
+            check("non-creature: unknown is not marked", !PerceptionValues.IsNonCreature("Skeleton_Meadows_noarcher"), null);
+            check("species map: non_creature is shape-legal",
+                PerceptionValues.Observation("a:1", PerceptionValues.NonCreature, true, true, false, 5f, 1f, 1f) != null, null);
         }
 
         private static void PayloadChecks(Action<string, bool, string> check)

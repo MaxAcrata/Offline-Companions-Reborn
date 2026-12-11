@@ -47,9 +47,12 @@ namespace MartinBridge.Http
         {
             string canonical = CanonicalPrefabName(prefabOrName);
             if (string.IsNullOrEmpty(canonical)) return "unknown";
+            // Explicit non-creature mark (furniture/pieces), never a species.
+            if (IsNonCreature(canonical)) return NonCreature;
             // Exact audited vanilla prefab names only — no substring/display guesses.
             // Beyond Boar/Troll/Greyling/Neck, names were observed in the
             // MartinBridge.A15 "species map" diagnostics (BepInEx log 2026-11-27).
+            // Skeleton/Hare seen live 2026-12-11.
             if (canonical == "Boar") return "boar";
             if (canonical == "Troll") return "troll";
             if (canonical == "Greyling") return "greyling";
@@ -66,7 +69,28 @@ namespace MartinBridge.Http
             if (canonical == "Serpent") return "serpent";
             if (canonical == "Blob") return "blob";
             if (canonical == "Wraith") return "wraith";
+            if (canonical == "Skeleton") return "skeleton";
+            if (canonical == "Hare") return "hare";
             return "unknown";
+        }
+
+        /// <summary>
+        /// Species code published for known non-creatures (pieces/furniture).
+        /// Distinct from "unknown" so consumers can tell props from unidentified fauna.
+        /// </summary>
+        public const string NonCreature = "non_creature";
+
+        /// <summary>
+        /// True for prefabs that are game pieces / props, never fauna.
+        /// Exact match plus the Valheim piece_ prefix (piece_TrainingDummy etc.).
+        /// </summary>
+        public static bool IsNonCreature(string prefabOrName)
+        {
+            string canonical = CanonicalPrefabName(prefabOrName);
+            if (string.IsNullOrEmpty(canonical)) return false;
+            if (canonical == "piece_TrainingDummy") return true;
+            // All build pieces share the piece_ prefix and are not creatures.
+            return canonical.StartsWith("piece_", StringComparison.Ordinal);
         }
 
         // Mirrors this build's Utils.GetPrefabName: truncate at first '(' or ' '.
