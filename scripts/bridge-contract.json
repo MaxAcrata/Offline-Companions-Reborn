@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "description": "Single machine-readable MartinBridge HTTP command contract. Source of truth is MartinBridge/Http/HttpCommandStore.cs AllowedCommands; this file is the publish/check peer for MARTIN-BRIDGE-CONTEXT-02, Martin Unified and Martin-Bridge-Mock.",
+  "legacy_toggle_contract": "repeat_cancel_v1",
+  "health_capabilities": ["legacy_toggle_contract", "perception_contract"],
+  "commands": [
+    {
+      "id": "follow_player",
+      "group": "follow_toggle",
+      "action_mode": null,
+      "semantics": "toggle_readback",
+      "readback_on": "follow_on",
+      "readback_off": "follow_off",
+      "phrase": "мартин за мной"
+    },
+    {
+      "id": "gather_wood",
+      "group": "work_toggle_legacy",
+      "action_mode": 1,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_1",
+      "readback_off": "mode_0",
+      "phrase": "мартин дерево"
+    },
+    {
+      "id": "gather_stone",
+      "group": "work_toggle_legacy",
+      "action_mode": 2,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_2",
+      "readback_off": "mode_0",
+      "phrase": "мартин камень"
+    },
+    {
+      "id": "repair_restock",
+      "group": "work_toggle_legacy",
+      "action_mode": 15,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_15",
+      "readback_off": "mode_0",
+      "phrase": "мартин ремонт"
+    },
+    {
+      "id": "set_combat_mode_melee",
+      "group": "stance",
+      "stance": 3,
+      "semantics": "stance_readback",
+      "readback_on": "stance_3",
+      "readback_off": null,
+      "phrase": "мартин контакт"
+    },
+    {
+      "id": "set_combat_mode_balanced",
+      "group": "stance",
+      "stance": 0,
+      "semantics": "stance_readback",
+      "readback_on": "stance_0",
+      "readback_off": null,
+      "phrase": "мартин защита"
+    },
+    {
+      "id": "set_combat_mode_ranged",
+      "group": "stance",
+      "stance": 2,
+      "semantics": "stance_readback",
+      "readback_on": "stance_2",
+      "readback_off": null,
+      "phrase": "мартин дистанция"
+    },
+    {
+      "id": "toggle_gather_ore",
+      "group": "work_toggle_menu",
+      "action_mode": 3,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_3",
+      "readback_off": "mode_0",
+      "phrase": "мартин металл"
+    },
+    {
+      "id": "toggle_forage",
+      "group": "work_toggle_menu",
+      "action_mode": 5,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_5",
+      "readback_off": "mode_0",
+      "phrase": "мартин ягоды"
+    },
+    {
+      "id": "toggle_smelt",
+      "group": "work_toggle_menu",
+      "action_mode": 6,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_6",
+      "readback_off": "mode_0",
+      "phrase": "мартин плавка"
+    },
+    {
+      "id": "toggle_hunt",
+      "group": "work_toggle_menu",
+      "action_mode": 7,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_7",
+      "readback_off": "mode_0",
+      "phrase": "мартин охота"
+    },
+    {
+      "id": "toggle_farm",
+      "group": "work_toggle_menu",
+      "action_mode": 8,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_8",
+      "readback_off": "mode_0",
+      "phrase": "мартин ферма"
+    },
+    {
+      "id": "toggle_fish",
+      "group": "work_toggle_menu",
+      "action_mode": 9,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_9",
+      "readback_off": "mode_0",
+      "phrase": "мартин рыба"
+    },
+    {
+      "id": "toggle_cook",
+      "group": "work_toggle_menu",
+      "action_mode": 17,
+      "semantics": "toggle_readback",
+      "readback_on": "mode_17",
+      "readback_off": "mode_0",
+      "phrase": "мартин кухня"
+    }
+  ]
+}
